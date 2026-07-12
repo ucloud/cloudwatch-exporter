@@ -1,0 +1,17 @@
+# Binary
+ucloud-exporter
+
+# Config
+config.toml
+
+# Go
+*.out
+*.test
+go.work
+go.work.sum
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo

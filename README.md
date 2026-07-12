@@ -1,92 +1,168 @@
 # ucloud-exporter
 
+标准 Prometheus Exporter，用于采集 UCloud 云产品监控数据并暴露为 Prometheus 指标。
 
+## 特性
 
-## Getting started
+- **后台轮询 + 内存缓存**：独立于 Prometheus 抓取周期，按配置的 `poll_interval_sec` 后台定时查询上游 API，将最新样本缓存在内存；Prometheus 抓取时立即返回
+- **瞬时值查询**：调用上游 `QueryMetricDataSetInstant` Action 获取当前时刻指标值
+- **自动分批**：单次请求 `MetricInfos` 数量超过 `req_batch_max` 时自动切分并发调用
+- **过期策略**：样本超过 `interval * stale_multiplier` 未刷新时停止暴露
+- **多产品支持**：通过 `[[scrape]]` 配置多个产品（cvm、rds、redis 等）
+- **灵活轮询间隔**：全局默认 60s（对齐云监控标准粒度），单条目可覆盖为更短间隔（如 10s 高精度指标）
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 快速开始
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+### 1. 配置文件
 
-## Add your files
+复制示例配置并修改：
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/ee/gitlab-basics/add-file.html#add-a-file-using-the-command-line) or push an existing Git repository with the following command:
+```bash
+cp config/config.example.toml config.toml
+```
+
+编辑 `config.toml`，填入 UCloud 公钥/私钥、租户信息和采集目标：
+
+```toml
+[flame_api]
+endpoint    = "https://api.ucloud.cn"
+public_key  = "your_public_key"
+private_key = "your_private_key"
+
+[tenant]
+company_id = 123
+project_id = "org-xxxxxx"
+az_group   = 1
+
+[[scrape]]
+product_key  = "cvm"
+resource_ids = ["uhost-xxx", "uhost-yyy"]
+metrics      = ["cpu_usage", "mem_usage"]
+```
+
+### 2. 构建并运行
+
+```bash
+go build -o ucloud-exporter .
+./ucloud-exporter -config config.toml
+```
+
+### 3. 验证
+
+访问 `http://localhost:9105/metrics` 查看暴露的指标：
 
 ```
-cd existing_repo
-git remote add origin https://git.ucloudadmin.com/skym/ucloud-exporter.git
-git branch -M main
-git push -uf origin main
+# HELP cpu_usage UCloud cloud metric
+# TYPE cpu_usage gauge
+cpu_usage{product_key="cvm",resource_id="uhost-xxx",resource_name="test-vm"} 23.5 1720780800000
 ```
 
-## Integrate with your tools
+### 4. Prometheus 配置
 
-- [ ] [Set up project integrations](https://git.ucloudadmin.com/skym/ucloud-exporter/-/settings/integrations)
+在 Prometheus 配置中添加 scrape 目标：
 
-## Collaborate with your team
+```yaml
+scrape_configs:
+  - job_name: 'ucloud-exporter'
+    scrape_interval: 60s
+    static_configs:
+      - targets: ['localhost:9105']
+```
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Automatically merge when pipeline succeeds](https://docs.gitlab.com/ee/user/project/merge_requests/merge_when_pipeline_succeeds.html)
+## 配置说明
 
-## Test and Deploy
+### `[server]`
+- `listen`：Exporter 监听地址（默认 `:9105`）
+- `metrics_path`：Prometheus 抓取路径（默认 `/metrics`）
 
-Use the built-in continuous integration in GitLab.
+### `[flame_api]`
+- `endpoint`：UCloud API 网关地址
+- `timeout_ms`：单次请求超时（毫秒，默认 8000）
+- `req_batch_max`：单批最大 MetricInfos 数量（默认 50，对齐上游限制）
+- `concurrency`：后台轮询并发请求数（默认 4）
+- `public_key` / `private_key`：UCloud 公钥/私钥（用于 API 签名）
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/index.html)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing(SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+### `[poller]`
+- `interval_sec`：默认轮询间隔（秒，默认 60）
+- `stale_multiplier`：过期倍数（默认 3，即 180s 未刷新视为过期）
 
-***
+### `[tenant]`
+- `company_id`：公司 ID
+- `project_id`：项目 ID（UCloud ProjectId）
+- `az_group`：地域 ID
 
-# Editing this README
+### `[[scrape]]`
+每个 `[[scrape]]` 块定义一组采集目标：
+- `product_key`：产品类型（cvm、rds、redis 等）
+- `resource_ids`：资源 ID 列表
+- `metrics`：指标名列表
+- `tags`：可选，作用于本条目全部资源的标签过滤（`map[string][]string`）
+- `poll_interval_sec`：可选，覆盖全局 `poller.interval_sec`
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thank you to [makeareadme.com](https://www.makeareadme.com/) for this template.
+## 指标格式
 
-## Suggestions for a good README
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+暴露的指标名即为上游 `Metric` 字段，标签自动附加：
+- `product_key`：产品类型
+- `resource_id`：资源 ID
+- `resource_name`：资源名称
+- 上游返回的 `TagMap` 键值对（如 `core`、`device` 等）
 
-## Name
-Choose a self-explaining name for your project.
+示例：
+```
+cpu_usage{product_key="cvm",resource_id="uhost-xxx",resource_name="vm-1",core="0"} 12.3 1720780800000
+```
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+## 架构设计
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+```
+┌─────────────────────┐
+│   Prometheus        │
+│   (scrape /metrics) │
+└──────────┬──────────┘
+           │ HTTP GET
+           ▼
+┌─────────────────────┐
+│   ucloud-exporter   │
+│  ┌───────────────┐  │
+│  │  HTTP Server  │  │  ← 同步返回内存中的样本
+│  └───────┬───────┘  │
+│          │          │
+│  ┌───────▼───────┐  │
+│  │  Collector    │  │  ← 实现 prometheus.Collector
+│  │  (读 Store)   │  │
+│  └───────────────┘  │
+│          ▲          │
+│  ┌───────┴───────┐  │
+│  │   Store       │  │  ← 内存缓存（线程安全 map）
+│  │   (样本缓存)   │  │
+│  └───────▲───────┘  │
+│          │          │
+│  ┌───────┴───────┐  │
+│  │   Poller      │  │  ← 后台定时轮询（独立 goroutine）
+│  │   (定时刷新)   │  │     每个 scrape item 按自己的 interval 调度
+│  └───────┬───────┘  │
+│          │          │
+│  ┌───────▼───────┐  │
+│  │   Client      │  │  ← 基于 ucloud-sdk-go 的网关调用 + 自动分批
+│  │   (SDK封装)   │  │
+│  └───────┬───────┘  │
+└──────────┼──────────┘
+           │ HTTPS
+           ▼
+┌─────────────────────┐
+│   UCloud API 网关    │
+│   (QueryMetricData   │
+│    SetInstant)       │
+└─────────────────────┘
+```
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+## 部署建议
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+1. **轮询间隔**：云监控标准指标原生粒度为 60s，建议 `poller.interval_sec = 60`；高精度指标可单独配置 10s
+2. **并发控制**：`flame_api.concurrency` 根据上游 API QPS 限制调整（默认 4 足够大多数场景）
+3. **过期策略**：`stale_multiplier = 3` 意味着样本 180s 未刷新时停止暴露，避免返回过期数据
+4. **Prometheus scrape_interval**：建议与 `poller.interval_sec` 对齐（60s），避免重复抓取相同样本
 
 ## License
-For open source projects, say how it is licensed.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+MIT

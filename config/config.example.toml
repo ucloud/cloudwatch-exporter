@@ -1,0 +1,44 @@
+# ucloud-exporter 示例配置
+
+[server]
+listen         = ":9105"       # Exporter 监听地址
+metrics_path   = "/metrics"    # Prometheus 抓取路径
+
+[flame_api]
+endpoint       = "https://api.ucloud.cn"   # UCloud 公共 API 网关地址
+timeout_ms     = 8000                       # 单次请求超时（毫秒）
+req_batch_max  = 50                         # 与上游 ReqBatchMaxNum 对齐；分批阈值
+concurrency    = 4                          # 后台轮询并发请求数上限
+public_key     = "ucloudsomeone@example.com1296235120854146120"  # UCloud 公钥
+private_key    = "46f09bb9fab4f12dfc160dae12273d5332b5debe"       # UCloud 私钥（签名用，务必保密）
+
+[poller]
+interval_sec     = 60   # 默认轮询间隔（秒），对齐云监控标准指标 60s 原生粒度
+stale_multiplier = 3    # 超过 interval*multiplier 未刷新的 series 视为过期、停止暴露
+
+[tenant]
+company_id = 123             # 公司 id（对应上游 CompanyId）
+project_id = "org-xxxxxx"    # 项目 id（UCloud ProjectId，网关签名与资源鉴权用）
+az_group   = 1               # 地域 id（对应上游 AzGroup）
+
+# 标准指标采集（使用默认 60s 轮询间隔）
+[[scrape]]
+product_key  = "cvm"
+resource_ids = ["uhost-xxx", "uhost-yyy", "uhost-zzz"]
+metrics      = ["cpu_usage", "mem_usage", "disk_read_bytes", "disk_write_bytes"]
+# poll_interval_sec 省略 → 用 poller.interval_sec（60s）
+[scrape.tags]                 # 可选，作用于本条目全部资源
+core = ["0", "1"]
+
+# 高精度指标采集（覆盖为更短间隔）
+[[scrape]]
+product_key       = "cvm"
+resource_ids      = ["uhost-hp-1", "uhost-hp-2"]
+metrics           = ["cpu_usage_hp"]   # 高精度 CPU 指标
+poll_interval_sec = 10                 # 覆盖默认：高精度用更短间隔（10s）
+
+# 数据库产品
+[[scrape]]
+product_key  = "rds"
+resource_ids = ["udb-aaa", "udb-bbb"]
+metrics      = ["qps", "conn_count", "slow_query_count"]
