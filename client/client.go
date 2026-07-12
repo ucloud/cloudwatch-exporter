@@ -12,12 +12,12 @@ import (
 
 // Client 封装 UCloud SDK 的通用网关调用
 type Client struct {
-	client      *ucloud.Client
-	endpoint    string
-	timeout     time.Duration
-	batchMax    int
-	companyId   int64
-	azGroup     int64
+	client    *ucloud.Client
+	endpoint  string
+	timeout   time.Duration
+	batchMax  int
+	companyId int64
+	azGroup   int64
 }
 
 // NewClient 构建客户端

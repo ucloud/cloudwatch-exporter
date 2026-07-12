@@ -10,9 +10,14 @@ import (
 	"ucloud-exporter/config"
 )
 
+// Client 定义客户端接口（便于测试）
+type Client interface {
+	QueryInstant(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+}
+
 // Poller 后台轮询器
 type Poller struct {
-	client          *client.Client
+	client          Client
 	store           *Store
 	scrapeItems     []config.ScrapeItem
 	staleMultiplier int
@@ -21,7 +26,7 @@ type Poller struct {
 }
 
 // NewPoller 创建轮询器
-func NewPoller(cli *client.Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier int) *Poller {
+func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier int) *Poller {
 	return &Poller{
 		client:          cli,
 		store:           store,

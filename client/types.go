@@ -7,9 +7,9 @@ import (
 
 // MetricReqInfo 单个指标请求项（展开后）
 type MetricReqInfo struct {
-	Metric     string         `json:"Metric"`
-	ResourceId string         `json:"ResourceId"`
-	TagList    []MetricTagKV  `json:"TagList,omitempty"`
+	Metric     string        `json:"Metric"`
+	ResourceId string        `json:"ResourceId"`
+	TagList    []MetricTagKV `json:"TagList,omitempty"`
 }
 
 type MetricTagKV struct {

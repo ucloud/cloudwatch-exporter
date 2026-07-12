@@ -7,13 +7,18 @@ import (
 	"ucloud-exporter/poller"
 )
 
+// Store 定义存储接口
+type Store interface {
+	GetAll() []poller.Sample
+}
+
 // UCloudCollector 实现 prometheus.Collector 接口
 type UCloudCollector struct {
-	store *poller.Store
+	store Store
 }
 
 // NewUCloudCollector 创建收集器
-func NewUCloudCollector(store *poller.Store) *UCloudCollector {
+func NewUCloudCollector(store Store) *UCloudCollector {
 	return &UCloudCollector{store: store}
 }
 
@@ -27,9 +32,17 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 	samples := c.store.GetAll()
 
 	for _, sample := range samples {
-		// 构建标签（product_key + resource_id + resource_name + tagMap）
-		labelKeys := []string{"product_key", "resource_id", "resource_name"}
-		labelValues := []string{sample.ProductKey, sample.ResourceId, sample.ResourceName}
+		// 构建指标名：ucloud_<product>_<metric>
+		metricName := "ucloud_" + sample.ProductKey + "_" + sample.Metric
+
+		// 构建标签（resource_id + resource_name + tagMap）
+		labelKeys := []string{"resource_id"}
+		labelValues := []string{sample.ResourceId}
+
+		if sample.ResourceName != "" {
+			labelKeys = append(labelKeys, "resource_name")
+			labelValues = append(labelValues, sample.ResourceName)
+		}
 
 		// 追加 TagMap 中的动态标签
 		for k, v := range sample.TagMap {
@@ -37,9 +50,9 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 			labelValues = append(labelValues, v)
 		}
 
-		// 构建 Desc（指标名 = metric）
+		// 构建 Desc
 		desc := prometheus.NewDesc(
-			sample.Metric,         // 指标名
+			metricName,            // 指标名
 			"UCloud cloud metric", // help
 			labelKeys,
 			nil, // constLabels
