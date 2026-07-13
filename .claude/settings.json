@@ -1,7 +1,9 @@
 {
   "permissions": {
     "allow": [
-      "Bash(gofmt -w client/types.go)"
+      "Bash(gofmt -w client/types.go)",
+      "Bash(go doc *)",
+      "Bash(./ucloud-exporter -h)"
     ]
   }
 }

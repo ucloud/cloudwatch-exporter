@@ -32,6 +32,8 @@ func TestCollector_Collect(t *testing.T) {
 				Metric:       "cpu_usage",
 				ResourceId:   "uhost-123",
 				ResourceName: "test-host",
+				Region:       "cn-bj2",
+				ProjectId:    "org-abc",
 				TagMap:       map[string]string{"az": "cn-bj2-02"},
 				Value:        45.5,
 				Timestamp:    now,
@@ -40,6 +42,8 @@ func TestCollector_Collect(t *testing.T) {
 				ProductKey: "cvm",
 				Metric:     "mem_usage",
 				ResourceId: "uhost-123",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
 				Value:      60.2,
 				Timestamp:  now,
 			},
@@ -70,9 +74,9 @@ func TestCollector_Collect(t *testing.T) {
 	}
 
 	// 验证 cpu_usage
-	cpuFamily, ok := foundMetrics["ucloud_cvm_cpu_usage"]
+	cpuFamily, ok := foundMetrics["ucloud_cpu_usage"]
 	if !ok {
-		t.Fatal("expected ucloud_cvm_cpu_usage metric")
+		t.Fatal("expected ucloud_cpu_usage metric")
 	}
 	if len(cpuFamily.GetMetric()) != 1 {
 		t.Fatalf("expected 1 cpu_usage metric, got %d", len(cpuFamily.GetMetric()))
@@ -96,9 +100,9 @@ func TestCollector_Collect(t *testing.T) {
 	}
 
 	// 验证 mem_usage
-	memFamily, ok := foundMetrics["ucloud_cvm_mem_usage"]
+	memFamily, ok := foundMetrics["ucloud_mem_usage"]
 	if !ok {
-		t.Fatal("expected ucloud_cvm_mem_usage metric")
+		t.Fatal("expected ucloud_mem_usage metric")
 	}
 	if len(memFamily.GetMetric()) != 1 {
 		t.Fatalf("expected 1 mem_usage metric, got %d", len(memFamily.GetMetric()))
@@ -138,6 +142,8 @@ func TestCollector_MetricNaming(t *testing.T) {
 				ProductKey: "udb",
 				Metric:     "disk_usage",
 				ResourceId: "udb-xxx",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
 				Value:      75.0,
 				Timestamp:  now,
 			},
@@ -158,8 +164,8 @@ func TestCollector_MetricNaming(t *testing.T) {
 		t.Fatalf("expected 1 metric family, got %d", len(metricFamilies))
 	}
 
-	// 验证命名规则：ucloud_<product>_<metric>
-	expectedName := "ucloud_udb_disk_usage"
+	// 验证命名规则：ucloud_<metric>
+	expectedName := "ucloud_disk_usage"
 	if metricFamilies[0].GetName() != expectedName {
 		t.Errorf("expected metric name %s, got %s", expectedName, metricFamilies[0].GetName())
 	}
@@ -173,6 +179,8 @@ func TestCollector_MultipleResources(t *testing.T) {
 				ProductKey: "cvm",
 				Metric:     "cpu_usage",
 				ResourceId: "uhost-1",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
 				Value:      30.0,
 				Timestamp:  now,
 			},
@@ -180,6 +188,8 @@ func TestCollector_MultipleResources(t *testing.T) {
 				ProductKey: "cvm",
 				Metric:     "cpu_usage",
 				ResourceId: "uhost-2",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
 				Value:      50.0,
 				Timestamp:  now,
 			},
@@ -221,7 +231,7 @@ func TestCollector_MultipleResources(t *testing.T) {
 	}
 }
 
-func TestCollector_CustomLabels(t *testing.T) {
+func TestCollector_RegionAndProjectIdLabels(t *testing.T) {
 	now := time.Now().Unix()
 	store := &mockStore{
 		samples: []poller.Sample{
@@ -231,8 +241,7 @@ func TestCollector_CustomLabels(t *testing.T) {
 				ResourceId: "uhost-123",
 				Region:     "cn-bj2",
 				ProjectId:  "org-abc",
-				Labels:     map[string]string{"env": "prod", "az": "custom"},
-				TagMap:     map[string]string{"az": "cn-bj2-02"}, // 与 Labels 同名，TagMap 优先
+				TagMap:     map[string]string{"az": "cn-bj2-02"},
 				Value:      45.5,
 				Timestamp:  now,
 			},
@@ -262,12 +271,8 @@ func TestCollector_CustomLabels(t *testing.T) {
 	if labelMap["project_id"] != "org-abc" {
 		t.Errorf("expected project_id=org-abc, got %q", labelMap["project_id"])
 	}
-	if labelMap["env"] != "prod" {
-		t.Errorf("expected env=prod, got %q", labelMap["env"])
-	}
-	// TagMap 优先：az 应为上游值而非自定义值
 	if labelMap["az"] != "cn-bj2-02" {
-		t.Errorf("expected az=cn-bj2-02 (TagMap 优先), got %q", labelMap["az"])
+		t.Errorf("expected az=cn-bj2-02, got %q", labelMap["az"])
 	}
 }
 
@@ -279,6 +284,8 @@ func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
 				ProductKey: "cvm",
 				Metric:     "cpu_usage",
 				ResourceId: "uhost-123",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
 				Value:      45.5,
 				Timestamp:  now,
 			},
@@ -294,10 +301,17 @@ func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
 		t.Fatalf("Gather failed: %v", err)
 	}
 
+	labelMap := make(map[string]string)
 	for _, label := range metricFamilies[0].GetMetric()[0].GetLabel() {
-		if label.GetName() == "region" || label.GetName() == "project_id" {
-			t.Errorf("expected %s label to be omitted when empty", label.GetName())
-		}
+		labelMap[label.GetName()] = label.GetValue()
+	}
+
+	// region 和 project_id 现在是必填，应该始终存在
+	if labelMap["region"] != "cn-bj2" {
+		t.Errorf("expected region=cn-bj2, got %q", labelMap["region"])
+	}
+	if labelMap["project_id"] != "org-abc" {
+		t.Errorf("expected project_id=org-abc, got %q", labelMap["project_id"])
 	}
 }
 

@@ -9,11 +9,11 @@ import (
 )
 
 type Config struct {
-	Server     ServerConfig     `toml:"server"`
-	FlameAPI   FlameAPIConfig   `toml:"flame_api"`
-	Poller     PollerConfig     `toml:"poller"`
-	Credential CredentialConfig `toml:"credential"`
-	Scrape     []ScrapeItem     `toml:"scrape"`
+	Server      ServerConfig      `toml:"server"`
+	CloudWatch  CloudWatchConfig  `toml:"cloudwatch"`
+	Poller      PollerConfig      `toml:"poller"`
+	Credential  CredentialConfig  `toml:"credential"`
+	Scrape      []ScrapeItem      `toml:"scrape"`
 }
 
 type ServerConfig struct {
@@ -21,10 +21,9 @@ type ServerConfig struct {
 	MetricsPath string `toml:"metrics_path"`
 }
 
-type FlameAPIConfig struct {
+type CloudWatchConfig struct {
 	Endpoint    string `toml:"endpoint"`
 	TimeoutMs   int    `toml:"timeout_ms"`
-	ReqBatchMax int    `toml:"req_batch_max"`
 	Concurrency int    `toml:"concurrency"`
 }
 
@@ -66,8 +65,8 @@ type ScrapeItem struct {
 	ProductKey      string              `toml:"product_key"`
 	ResourceIds     []string            `toml:"resource_ids"`
 	Metrics         []string            `toml:"metrics"`
+	AllMetrics      bool                `toml:"all_metrics"`
 	Tags            map[string][]string `toml:"tags"`
-	Labels          map[string]string   `toml:"labels"`
 	PollIntervalSec int                 `toml:"poll_interval_sec"`
 	ProjectId       string              `toml:"project_id"`
 	Region          string              `toml:"region"`
@@ -108,14 +107,15 @@ func Load(path string) (*Config, error) {
 	if cfg.Server.MetricsPath == "" {
 		cfg.Server.MetricsPath = "/metrics"
 	}
-	if cfg.FlameAPI.TimeoutMs == 0 {
-		cfg.FlameAPI.TimeoutMs = 8000
+	if cfg.CloudWatch.TimeoutMs == 0 {
+		cfg.CloudWatch.TimeoutMs = 8000
 	}
-	if cfg.FlameAPI.ReqBatchMax == 0 {
-		cfg.FlameAPI.ReqBatchMax = 50
+	if cfg.CloudWatch.Concurrency == 0 {
+		cfg.CloudWatch.Concurrency = 20
 	}
-	if cfg.FlameAPI.Concurrency == 0 {
-		cfg.FlameAPI.Concurrency = 4
+	// 限制 concurrency 最大值为 20（CloudWatch API 限制）
+	if cfg.CloudWatch.Concurrency > 20 {
+		cfg.CloudWatch.Concurrency = 20
 	}
 	if cfg.Poller.IntervalSec == 0 {
 		cfg.Poller.IntervalSec = 60
@@ -149,8 +149,8 @@ func Load(path string) (*Config, error) {
 
 // Validate 校验配置完整性，失败时 fail-fast
 func (c *Config) Validate() error {
-	if c.FlameAPI.Endpoint == "" {
-		return fmt.Errorf("flame_api.endpoint is required")
+	if c.CloudWatch.Endpoint == "" {
+		return fmt.Errorf("cloudwatch.endpoint is required")
 	}
 	if c.Credential.PublicKey == "" {
 		return fmt.Errorf("credential.public_key is required")
@@ -158,11 +158,11 @@ func (c *Config) Validate() error {
 	if c.Credential.PrivateKey == "" {
 		return fmt.Errorf("credential.private_key is required")
 	}
-	if c.FlameAPI.ReqBatchMax <= 0 {
-		return fmt.Errorf("flame_api.req_batch_max must be > 0")
-	}
 	if c.Credential.ProjectId == "" {
 		return fmt.Errorf("credential.project_id is required")
+	}
+	if c.Credential.Region == "" {
+		return fmt.Errorf("credential.region is required")
 	}
 	if len(c.Scrape) == 0 {
 		return fmt.Errorf("at least one [[scrape]] entry is required")
@@ -172,11 +172,11 @@ func (c *Config) Validate() error {
 		if item.ProductKey == "" {
 			return fmt.Errorf("scrape[%d].product_key is required", i)
 		}
-		if len(item.ResourceIds) == 0 {
-			return fmt.Errorf("scrape[%d].resource_ids is required", i)
+		if len(item.ResourceIds) == 0 && !item.AllMetrics {
+			return fmt.Errorf("scrape[%d].resource_ids is required when all_metrics=false", i)
 		}
-		if len(item.Metrics) == 0 {
-			return fmt.Errorf("scrape[%d].metrics is required", i)
+		if len(item.Metrics) == 0 && !item.AllMetrics {
+			return fmt.Errorf("scrape[%d].metrics is required when all_metrics=false", i)
 		}
 	}
 

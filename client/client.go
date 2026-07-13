@@ -15,11 +15,10 @@ type Client struct {
 	client   *ucloud.Client
 	endpoint string
 	timeout  time.Duration
-	batchMax int
 }
 
 // NewClient 构建客户端
-func NewClient(endpoint, publicKey, privateKey string, timeoutMs, batchMax int) (*Client, error) {
+func NewClient(endpoint, publicKey, privateKey string, timeoutMs int) (*Client, error) {
 	cfg := ucloud.NewConfig()
 	cfg.BaseUrl = endpoint
 	cfg.LogLevel = log.WarnLevel
@@ -34,7 +33,6 @@ func NewClient(endpoint, publicKey, privateKey string, timeoutMs, batchMax int) 
 		client:   client,
 		endpoint: endpoint,
 		timeout:  time.Duration(timeoutMs) * time.Millisecond,
-		batchMax: batchMax,
 	}, nil
 }
 
@@ -88,41 +86,80 @@ func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, r
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	// 调用前记录请求
-	log.Printf("[DEBUG] QueryInstant request: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v",
-		req.ProductKey, req.ProjectId, req.Region, req.MetricInfos)
-
 	// 用 SDK 的 InvokeAction 通用调用（自动签名）
 	respBody := &QueryInstantResponse{}
 	err := c.client.InvokeAction("QueryMetricDataSetInstant", req, respBody)
 	if err != nil {
+		log.Errorf("[ERROR] QueryInstant request failed: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v, err=%v",
+			req.ProductKey, req.ProjectId, req.Region, req.MetricInfos, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
-	// 调用后记录完整响应
-	log.Printf("[DEBUG] QueryInstant response: RetCode=%d, Message=%s, List length=%d, InvalidResourceIds=%v",
-		respBody.RetCode, respBody.Message, len(respBody.Data.List), respBody.Data.InvalidResourceIds)
-
 	if respBody.RetCode != 0 {
+		log.Errorf("[ERROR] QueryInstant response error: ProductKey=%s, ProjectId=%s, Region=%s, RetCode=%d, Message=%s, InvalidResourceIds=%v",
+			req.ProductKey, req.ProjectId, req.Region, respBody.RetCode, respBody.Message, respBody.Data.InvalidResourceIds)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
 
 	return respBody, nil
 }
 
-// splitBatches 按 batchMax 切分
+// splitBatches 按 CloudWatch API 限制（单批最多 10 个 series）切分
 func (c *Client) splitBatches(items []MetricReqInfo) [][]MetricReqInfo {
-	if len(items) <= c.batchMax {
+	const batchMax = 10 // CloudWatch API 限制单次最多 10 个 series
+
+	if len(items) <= batchMax {
 		return [][]MetricReqInfo{items}
 	}
 
 	var batches [][]MetricReqInfo
-	for i := 0; i < len(items); i += c.batchMax {
-		end := i + c.batchMax
+	for i := 0; i < len(items); i += batchMax {
+		end := i + batchMax
 		if end > len(items) {
 			end = len(items)
 		}
 		batches = append(batches, items[i:end])
 	}
 	return batches
+}
+
+// GetProductMetrics 获取产品支持的所有指标列表
+func (c *Client) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]string, error) {
+	req := &GetProductMetricsRequest{
+		ProductKey: productKey,
+		ProjectId:  projectId,
+	}
+	req.SetAction("GetProductMetrics")
+
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	respBody := &GetProductMetricsResponse{}
+	err := c.client.InvokeAction("GetProductMetrics", req, respBody)
+	if err != nil {
+		log.Errorf("[ERROR] GetProductMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
+			req.ProductKey, req.ProjectId, err)
+		return nil, fmt.Errorf("invoke action: %w", err)
+	}
+
+	if respBody.RetCode != 0 {
+		log.Errorf("[ERROR] GetProductMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
+			req.ProductKey, req.ProjectId, respBody.RetCode, respBody.Message)
+		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
+	}
+
+	// 从 List 中提取指标名称（Metric 字段），过滤已删除的指标，并去重
+	metricsMap := make(map[string]struct{})
+	for _, item := range respBody.Data.List {
+		if item.Metric != "" && item.DeletedAt == 0 {
+			metricsMap[item.Metric] = struct{}{}
+		}
+	}
+
+	metrics := make([]string, 0, len(metricsMap))
+	for metric := range metricsMap {
+		metrics = append(metrics, metric)
+	}
+
+	return metrics, nil
 }

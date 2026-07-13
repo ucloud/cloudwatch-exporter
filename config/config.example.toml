@@ -2,17 +2,16 @@
 listen         = ":9105"       # Exporter HTTP 监听地址
 metrics_path   = "/metrics"    # Prometheus 拉取路径
 
-[flame_api]
-endpoint       = "https://api.ucloud.cn"   # API 网关地址
+[cloudwatch]
+endpoint       = "https://api.ucloud.cn"   # CloudWatch API 网关地址
 timeout_ms     = 8000                       # 单次请求超时
-req_batch_max  = 50                         # 单批最大请求数
-concurrency    = 4                          # 后台轮询并发数
+concurrency    = 20                         # 后台轮询并发数（CloudWatch QueryInstant 接口最大支持 20 并发）
 
 [credential]
 public_key     = "your-public-key-here"     # UCloud 公钥
 private_key    = "your-private-key-here"    # UCloud 私钥
-project_id     = "org-xxxxxx"               # 默认项目 ID（网关自动认证生成组织 ID）
-region         = "cn-bj2"                   # 默认地域
+project_id     = "org-xxxxxx"               # 项目 ID（必填）
+region         = "cn-bj2"                   # 地域（必填）
 
 [poller]
 interval_sec     = 60   # 默认轮询间隔（秒）
@@ -23,11 +22,7 @@ stale_multiplier = 3    # 过期倍数
 product_key  = "uhost"                      # 产品标识
 resource_ids = ["uhost-xxx"]                # 资源 ID 列表
 metrics      = ["uhost_cpu_used"]           # 指标名称列表
+# all_metrics  = false                      # 是否导出该产品的所有指标（默认 false）
 # project_id = "org-xxx"                    # 项目 ID（可选，默认使用全局配置）
 # region     = "cn-bj2"                     # 地域（可选，默认使用全局配置）
 # poll_interval_sec = 60                    # 轮询间隔（可选，默认继承 [poller].interval_sec）
-
-# 自定义静态标签（可选）：附加到该 scrape 所有样本上
-# [scrape.labels]
-# env  = "prod"
-# team = "infra"

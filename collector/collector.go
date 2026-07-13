@@ -32,23 +32,17 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 	samples := c.store.GetAll()
 
 	for _, sample := range samples {
-		// 构建指标名：ucloud_<product>_<metric>
-		metricName := "ucloud_" + sample.ProductKey + "_" + sample.Metric
+		// 构建指标名：ucloud_<metric>
+		metricName := "ucloud_" + sample.Metric
 
-		// 构建标签集，用 map 去重并按优先级覆盖：
-		// 内置(resource_id/resource_name/region/project_id) < 自定义 labels < 上游 TagMap
-		labels := map[string]string{"resource_id": sample.ResourceId}
+		// 构建标签：内置标签 + 上游 TagMap
+		labels := map[string]string{
+			"resource_id": sample.ResourceId,
+			"region":      sample.Region,
+			"project_id":  sample.ProjectId,
+		}
 		if sample.ResourceName != "" {
 			labels["resource_name"] = sample.ResourceName
-		}
-		if sample.Region != "" {
-			labels["region"] = sample.Region
-		}
-		if sample.ProjectId != "" {
-			labels["project_id"] = sample.ProjectId
-		}
-		for k, v := range sample.Labels {
-			labels[k] = v
 		}
 		for k, v := range sample.TagMap {
 			labels[k] = v

@@ -1,6 +1,6 @@
 module ucloud-exporter
 
-go 1.24.4
+go 1.25.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
@@ -21,6 +21,7 @@ require (
 	github.com/sirupsen/logrus v1.3.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.2 // indirect
 	golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550 // indirect
+	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/sys v0.35.0 // indirect
 	google.golang.org/protobuf v1.36.8 // indirect
 )

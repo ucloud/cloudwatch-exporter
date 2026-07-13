@@ -21,6 +21,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "config.toml", "config file path")
+	port := flag.String("p", "", "server listen port (overrides config file)")
 	flag.Parse()
 
 	// 加载配置
@@ -29,16 +30,20 @@ func main() {
 		log.Fatalf("[FATAL] load config: %v", err)
 	}
 
+	// 命令行端口参数覆盖配置文件
+	if *port != "" {
+		cfg.Server.Listen = ":" + *port
+	}
+
 	log.Printf("[INFO] config loaded: endpoint=%s, scrape_items=%d, credential=%s",
-		cfg.FlameAPI.Endpoint, len(cfg.Scrape), cfg.Credential.String())
+		cfg.CloudWatch.Endpoint, len(cfg.Scrape), cfg.Credential.String())
 
 	// 创建客户端
 	cli, err := client.NewClient(
-		cfg.FlameAPI.Endpoint,
+		cfg.CloudWatch.Endpoint,
 		cfg.Credential.PublicKey,
 		cfg.Credential.PrivateKey,
-		cfg.FlameAPI.TimeoutMs,
-		cfg.FlameAPI.ReqBatchMax,
+		cfg.CloudWatch.TimeoutMs,
 	)
 	if err != nil {
 		log.Fatalf("[FATAL] create client: %v", err)
@@ -46,7 +51,7 @@ func main() {
 
 	// 创建存储和轮询器
 	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Credential.ProjectId, cfg.Credential.Region, cfg.Poller.StaleMultiplier)
+	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Credential.ProjectId, cfg.Credential.Region, cfg.Poller.StaleMultiplier, cfg.CloudWatch.Concurrency)
 
 	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())

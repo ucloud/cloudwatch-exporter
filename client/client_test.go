@@ -15,7 +15,6 @@ func TestNewClient(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
-		50,
 	)
 
 	if err != nil {
@@ -29,9 +28,6 @@ func TestNewClient(t *testing.T) {
 	}
 	if client.timeout != 5000*time.Millisecond {
 		t.Errorf("expected timeout 5000ms, got %v", client.timeout)
-	}
-	if client.batchMax != 50 {
-		t.Errorf("expected batchMax 50, got %d", client.batchMax)
 	}
 }
 
@@ -71,7 +67,6 @@ func TestQueryInstant_Success(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
-		50,
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -118,7 +113,6 @@ func TestQueryInstant_HTTPError(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
-		50,
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -144,7 +138,6 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
-		50,
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -163,7 +156,6 @@ func TestSplitBatches(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
-		3, // batchMax = 3
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -175,16 +167,23 @@ func TestSplitBatches(t *testing.T) {
 		{Metric: "m3", ResourceId: "r3"},
 		{Metric: "m4", ResourceId: "r4"},
 		{Metric: "m5", ResourceId: "r5"},
+		{Metric: "m6", ResourceId: "r6"},
+		{Metric: "m7", ResourceId: "r7"},
+		{Metric: "m8", ResourceId: "r8"},
+		{Metric: "m9", ResourceId: "r9"},
+		{Metric: "m10", ResourceId: "r10"},
+		{Metric: "m11", ResourceId: "r11"},
+		{Metric: "m12", ResourceId: "r12"},
 	}
 
 	batches := client.splitBatches(metrics)
 
-	// 期望分成 2 批：[3, 2]
+	// 期望分成 2 批：[10, 2] (batchMax 固定为 10)
 	if len(batches) != 2 {
 		t.Fatalf("expected 2 batches, got %d", len(batches))
 	}
-	if len(batches[0]) != 3 {
-		t.Errorf("expected first batch size 3, got %d", len(batches[0]))
+	if len(batches[0]) != 10 {
+		t.Errorf("expected first batch size 10, got %d", len(batches[0]))
 	}
 	if len(batches[1]) != 2 {
 		t.Errorf("expected second batch size 2, got %d", len(batches[1]))

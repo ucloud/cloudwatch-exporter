@@ -12,13 +12,14 @@ func TestLoad_Success(t *testing.T) {
 [server]
 listen = ":9105"
 
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
 public_key = "test_public_key"
 private_key = "test_private_key"
 project_id = "org-test"
+region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
@@ -37,8 +38,8 @@ metrics = ["cpu_usage"]
 	if cfg.Server.Listen != ":9105" {
 		t.Errorf("expected listen :9105, got %s", cfg.Server.Listen)
 	}
-	if cfg.FlameAPI.Endpoint != "https://api.ucloud.cn" {
-		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.FlameAPI.Endpoint)
+	if cfg.CloudWatch.Endpoint != "https://api.ucloud.cn" {
+		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.CloudWatch.Endpoint)
 	}
 	if cfg.Credential.ProjectId != "org-test" {
 		t.Errorf("expected project_id org-test, got %s", cfg.Credential.ProjectId)
@@ -53,13 +54,14 @@ metrics = ["cpu_usage"]
 
 func TestLoad_ApplyDefaults(t *testing.T) {
 	content := `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
 public_key = "pk"
 private_key = "sk"
 project_id = "org-test"
+region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
@@ -82,11 +84,11 @@ metrics = ["cpu"]
 	if cfg.Server.MetricsPath != "/metrics" {
 		t.Errorf("expected default metrics_path /metrics, got %s", cfg.Server.MetricsPath)
 	}
-	if cfg.FlameAPI.TimeoutMs != 8000 {
-		t.Errorf("expected default timeout_ms 8000, got %d", cfg.FlameAPI.TimeoutMs)
+	if cfg.CloudWatch.TimeoutMs != 8000 {
+		t.Errorf("expected default timeout_ms 8000, got %d", cfg.CloudWatch.TimeoutMs)
 	}
-	if cfg.FlameAPI.ReqBatchMax != 50 {
-		t.Errorf("expected default req_batch_max 50, got %d", cfg.FlameAPI.ReqBatchMax)
+	if cfg.CloudWatch.Concurrency != 20 {
+		t.Errorf("expected default concurrency 20, got %d", cfg.CloudWatch.Concurrency)
 	}
 	if cfg.Poller.IntervalSec != 60 {
 		t.Errorf("expected default interval_sec 60, got %d", cfg.Poller.IntervalSec)
@@ -99,15 +101,48 @@ metrics = ["cpu"]
 	}
 }
 
+func TestLoad_ConcurrencyLimit(t *testing.T) {
+	content := `
+[cloudwatch]
+endpoint = "https://api.ucloud.cn"
+concurrency = 50  # 超过最大值 20
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+project_id = "org-test"
+region = "cn-bj2"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	// 验证 concurrency 被限制为最大值 20
+	if cfg.CloudWatch.Concurrency != 20 {
+		t.Errorf("expected concurrency capped at 20, got %d", cfg.CloudWatch.Concurrency)
+	}
+}
+
 func TestLoad_EnvOverride(t *testing.T) {
 	content := `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
 public_key = "toml_public"
 private_key = "toml_private"
 project_id = "org-test"
+region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
@@ -149,27 +184,29 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name: "missing endpoint",
 			content: `
-[flame_api]
+[cloudwatch]
 [credential]
 public_key = "pk"
 private_key = "sk"
 company_id = 123
 project_id = "org-test"
+region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
 `,
-			wantErr: "flame_api.endpoint is required",
+			wantErr: "cloudwatch.endpoint is required",
 		},
 		{
 			name: "missing public_key",
 			content: `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 [credential]
 private_key = "sk"
 project_id = "org-test"
+region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
@@ -180,11 +217,12 @@ metrics = ["cpu"]
 		{
 			name: "missing project_id",
 			content: `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
+region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
@@ -193,26 +231,44 @@ metrics = ["cpu"]
 			wantErr: "credential.project_id is required",
 		},
 		{
-			name: "empty scrape",
+			name: "missing region",
 			content: `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
 project_id = "org-test"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+`,
+			wantErr: "credential.region is required",
+		},
+		{
+			name: "empty scrape",
+			content: `
+[cloudwatch]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+project_id = "org-test"
+region = "cn-bj2"
 `,
 			wantErr: "at least one [[scrape]] entry is required",
 		},
 		{
 			name: "scrape missing product_key",
 			content: `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
 project_id = "org-test"
+region = "cn-bj2"
 [[scrape]]
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
@@ -222,17 +278,18 @@ metrics = ["cpu"]
 		{
 			name: "scrape missing resource_ids",
 			content: `
-[flame_api]
+[cloudwatch]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
 project_id = "org-test"
+region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 metrics = ["cpu"]
 `,
-			wantErr: "scrape[0].resource_ids is required",
+			wantErr: "scrape[0].resource_ids is required when all_metrics=false",
 		},
 	}
 

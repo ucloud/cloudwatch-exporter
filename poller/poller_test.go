@@ -12,7 +12,8 @@ import (
 
 // mockClient 模拟客户端
 type mockClient struct {
-	queryInstantFunc func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	queryInstantFunc       func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	getProductMetricsFunc  func(ctx context.Context, productKey, projectId string) ([]string, error)
 }
 
 func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
@@ -20,6 +21,57 @@ func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, re
 		return m.queryInstantFunc(ctx, productKey, metricInfos)
 	}
 	return &client.QueryInstantResponse{}, nil
+}
+
+func (m *mockClient) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]string, error) {
+	if m.getProductMetricsFunc != nil {
+		return m.getProductMetricsFunc(ctx, productKey, projectId)
+	}
+	return []string{}, nil
+}
+
+// testPollOnce 测试辅助函数：执行 pollOnce 并处理工作队列
+func testPollOnce(t *testing.T, p *Poller, scrapeItem config.ScrapeItem) {
+	t.Helper()
+
+	workChan := make(chan workItem, 10)
+	resultChan := make(chan workResult, 10)
+	ctx := context.Background()
+
+	// 启动一个 worker
+	go func() {
+		for work := range workChan {
+			resp, err := p.client.QueryInstant(ctx, work.scrapeItem.ProductKey, work.projectId, work.region, work.metricInfos)
+			resultChan <- workResult{
+				scrapeItem: work.scrapeItem,
+				projectId:  work.projectId,
+				region:     work.region,
+				response:   resp,
+				err:        err,
+			}
+		}
+		close(resultChan)
+	}()
+
+	// 启动结果收集器
+	done := make(chan struct{})
+	go func() {
+		for result := range resultChan {
+			if result.err != nil {
+				continue
+			}
+			samples := p.convertToSamples(result.scrapeItem, result.projectId, result.region, result.response)
+			p.store.PutBatch(samples)
+		}
+		close(done)
+	}()
+
+	// 调用 pollOnce
+	p.pollOnce(ctx, scrapeItem, workChan)
+
+	// 等待处理完成
+	close(workChan)
+	<-done
 }
 
 func TestPoller_PollOnce_Success(t *testing.T) {
@@ -59,10 +111,13 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		globalProjectId: "org-test",
+		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
+		concurrency:     4,
 	}
 
-	p.pollOnce(context.Background(), scrapeItem)
+	testPollOnce(t, p, scrapeItem)
 
 	// 验证数据已存入 store
 	samples := st.GetAll()
@@ -96,11 +151,14 @@ func TestPoller_PollOnce_ClientError(t *testing.T) {
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		globalProjectId: "org-test",
+		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
+		concurrency:     4,
 	}
 
 	// pollOnce 不返回 error，只记录日志，因此不会导致测试失败
-	p.pollOnce(context.Background(), scrapeItem)
+	testPollOnce(t, p, scrapeItem)
 
 	// 验证 store 仍为空
 	samples := st.GetAll()
@@ -153,10 +211,13 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		globalProjectId: "org-test",
+		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
+		concurrency:     4,
 	}
 
-	p.pollOnce(context.Background(), scrapeItem)
+	testPollOnce(t, p, scrapeItem)
 
 	// 验证两个指标都存入
 	samples := st.GetAll()
@@ -287,5 +348,93 @@ func TestStore_Prune(t *testing.T) {
 	}
 	if samples[0].Metric != "mem_usage" {
 		t.Errorf("expected mem_usage to remain, got %s", samples[0].Metric)
+	}
+}
+
+func TestPoller_AllMetrics(t *testing.T) {
+	// 模拟 GetProductMetrics 返回所有指标
+	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]string, error) {
+		return []string{"cpu_usage", "mem_usage", "disk_usage"}, nil
+	}
+
+	// 模拟 QueryInstant 返回
+	mockResp := &client.QueryInstantResponse{
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric: "cpu_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 45.5}},
+						},
+					},
+				},
+				{
+					Metric: "mem_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 60.2}},
+						},
+					},
+				},
+				{
+					Metric: "disk_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 75.0}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	mock := &mockClient{
+		getProductMetricsFunc: mockGetProductMetrics,
+		queryInstantFunc: func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			return mockResp, nil
+		},
+	}
+
+	st := NewStore()
+	scrapeItem := config.ScrapeItem{
+		ProductKey:      "cvm",
+		ResourceIds:     []string{"uhost-123"},
+		AllMetrics:      true, // 启用 all_metrics
+		PollIntervalSec: 60,
+	}
+
+	p := &Poller{
+		client:          mock,
+		store:           st,
+		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		globalProjectId: "org-test",
+		globalRegion:    "cn-bj2",
+		staleMultiplier: 3,
+		concurrency:     4,
+	}
+
+	testPollOnce(t, p, scrapeItem)
+
+	// 验证获取了 3 个指标的数据
+	samples := st.GetAll()
+	if len(samples) != 3 {
+		t.Fatalf("expected 3 samples (all metrics), got %d", len(samples))
+	}
+
+	// 验证指标名称
+	foundMetrics := make(map[string]bool)
+	for _, s := range samples {
+		foundMetrics[s.Metric] = true
+	}
+
+	expectedMetrics := []string{"cpu_usage", "mem_usage", "disk_usage"}
+	for _, metric := range expectedMetrics {
+		if !foundMetrics[metric] {
+			t.Errorf("expected metric %s not found", metric)
+		}
 	}
 }
