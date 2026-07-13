@@ -12,7 +12,7 @@ import (
 
 // Client 定义客户端接口（便于测试）
 type Client interface {
-	QueryInstant(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
 }
 
 // Poller 后台轮询器
@@ -20,17 +20,21 @@ type Poller struct {
 	client          Client
 	store           *Store
 	scrapeItems     []config.ScrapeItem
+	globalProjectId string
+	globalRegion    string
 	staleMultiplier int
 	wg              sync.WaitGroup
 	stopCh          chan struct{}
 }
 
 // NewPoller 创建轮询器
-func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier int) *Poller {
+func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, globalProjectId, globalRegion string, staleMultiplier int) *Poller {
 	return &Poller{
 		client:          cli,
 		store:           store,
 		scrapeItems:     scrapeItems,
+		globalProjectId: globalProjectId,
+		globalRegion:    globalRegion,
 		staleMultiplier: staleMultiplier,
 		stopCh:          make(chan struct{}),
 	}
@@ -97,7 +101,11 @@ func (p *Poller) pollOnce(ctx context.Context, item config.ScrapeItem) {
 	// 展开 metricInfos（笛卡尔积：resource × metric × tags）
 	metricInfos := expandMetricInfos(item)
 
-	resp, err := p.client.QueryInstant(ctx, item.ProductKey, metricInfos)
+	// 获取 project_id 和 region（scrape 配置优先，否则使用全局）
+	projectId := item.GetProjectId(p.globalProjectId)
+	region := item.GetRegion(p.globalRegion)
+
+	resp, err := p.client.QueryInstant(ctx, item.ProductKey, projectId, region, metricInfos)
 	if err != nil {
 		log.Printf("[ERROR] poll %s failed: %v", item.ProductKey, err)
 		return

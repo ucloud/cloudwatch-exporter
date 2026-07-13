@@ -23,7 +23,8 @@ type QueryInstantRequest struct {
 	ProductKey  string          `json:"ProductKey"`
 	MetricInfos []MetricReqInfo `json:"MetricInfos"`
 	CompanyId   int64           `json:"CompanyId"`
-	AzGroup     int64           `json:"AzGroup"`
+	ProjectId   string          `json:"ProjectId"`
+	Region      string          `json:"Region"`
 }
 
 // QueryInstantResponse 瞬时值查询响应

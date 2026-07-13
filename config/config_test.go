@@ -13,13 +13,12 @@ listen = ":9105"
 
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+
+[credential]
 public_key = "test_public_key"
 private_key = "test_private_key"
-
-[tenant]
 company_id = 123
 project_id = "org-test"
-az_group = 1
 
 [[scrape]]
 product_key = "cvm"
@@ -41,8 +40,8 @@ metrics = ["cpu_usage"]
 	if cfg.FlameAPI.Endpoint != "https://api.ucloud.cn" {
 		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.FlameAPI.Endpoint)
 	}
-	if cfg.Tenant.CompanyId != 123 {
-		t.Errorf("expected company_id 123, got %d", cfg.Tenant.CompanyId)
+	if cfg.Credential.CompanyId != 123 {
+		t.Errorf("expected company_id 123, got %d", cfg.Credential.CompanyId)
 	}
 	if len(cfg.Scrape) != 1 {
 		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
@@ -56,10 +55,10 @@ func TestLoad_ApplyDefaults(t *testing.T) {
 	content := `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+
+[credential]
 public_key = "pk"
 private_key = "sk"
-
-[tenant]
 company_id = 123
 project_id = "org-test"
 
@@ -111,9 +110,9 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			name: "missing endpoint",
 			content: `
 [flame_api]
+[credential]
 public_key = "pk"
 private_key = "sk"
-[tenant]
 company_id = 123
 project_id = "org-test"
 [[scrape]]
@@ -128,8 +127,8 @@ metrics = ["cpu"]
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+[credential]
 private_key = "sk"
-[tenant]
 company_id = 123
 project_id = "org-test"
 [[scrape]]
@@ -137,32 +136,32 @@ product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
 `,
-			wantErr: "flame_api.public_key is required",
+			wantErr: "credential.public_key is required",
 		},
 		{
 			name: "missing company_id",
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+[credential]
 public_key = "pk"
 private_key = "sk"
-[tenant]
 project_id = "org-test"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
 `,
-			wantErr: "tenant.company_id must be > 0",
+			wantErr: "credential.company_id must be > 0",
 		},
 		{
 			name: "empty scrape",
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+[credential]
 public_key = "pk"
 private_key = "sk"
-[tenant]
 company_id = 123
 project_id = "org-test"
 `,
@@ -173,9 +172,9 @@ project_id = "org-test"
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+[credential]
 public_key = "pk"
 private_key = "sk"
-[tenant]
 company_id = 123
 project_id = "org-test"
 [[scrape]]
@@ -189,9 +188,9 @@ metrics = ["cpu"]
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
+[credential]
 public_key = "pk"
 private_key = "sk"
-[tenant]
 company_id = 123
 project_id = "org-test"
 [[scrape]]

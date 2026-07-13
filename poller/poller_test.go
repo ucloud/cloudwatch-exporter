@@ -15,7 +15,7 @@ type mockClient struct {
 	queryInstantFunc func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
 }
 
-func (m *mockClient) QueryInstant(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 	if m.queryInstantFunc != nil {
 		return m.queryInstantFunc(ctx, productKey, metricInfos)
 	}

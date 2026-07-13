@@ -14,9 +14,7 @@ func TestNewClient(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		"org-test",
 		100,
-		1,
 		5000,
 		50,
 	)
@@ -71,9 +69,7 @@ func TestQueryInstant_Success(t *testing.T) {
 		server.URL,
 		"test_public",
 		"test_private",
-		"org-test",
 		100,
-		1,
 		5000,
 		50,
 	)
@@ -89,7 +85,7 @@ func TestQueryInstant_Success(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	resp, err := client.QueryInstant(ctx, "cvm", metricInfos)
+	resp, err := client.QueryInstant(ctx, "cvm", "org-test", "cn-bj2", metricInfos)
 	if err != nil {
 		t.Fatalf("QueryInstant failed: %v", err)
 	}
@@ -121,9 +117,7 @@ func TestQueryInstant_HTTPError(t *testing.T) {
 		server.URL,
 		"test_public",
 		"test_private",
-		"org-test",
 		100,
-		1,
 		5000,
 		50,
 	)
@@ -139,7 +133,7 @@ func TestQueryInstant_HTTPError(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	_, err = client.QueryInstant(ctx, "cvm", metricInfos)
+	_, err = client.QueryInstant(ctx, "cvm", "org-test", "cn-bj2", metricInfos)
 	if err == nil {
 		t.Fatal("expected error for HTTP 500")
 	}
@@ -150,9 +144,7 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		"org-test",
 		100,
-		1,
 		5000,
 		50,
 	)
@@ -161,7 +153,7 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	_, err = client.QueryInstant(ctx, "cvm", []MetricReqInfo{})
+	_, err = client.QueryInstant(ctx, "cvm", "org-test", "cn-bj2", []MetricReqInfo{})
 	if err == nil {
 		t.Fatal("expected error for empty metrics")
 	}
@@ -172,9 +164,7 @@ func TestSplitBatches(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		"org-test",
 		100,
-		1,
 		5000,
 		3, // batchMax = 3
 	)

@@ -17,14 +17,12 @@ type Client struct {
 	timeout   time.Duration
 	batchMax  int
 	companyId int64
-	azGroup   int64
 }
 
 // NewClient 构建客户端
-func NewClient(endpoint, publicKey, privateKey, projectId string, companyId, azGroup int64, timeoutMs, batchMax int) (*Client, error) {
+func NewClient(endpoint, publicKey, privateKey string, companyId int64, timeoutMs, batchMax int) (*Client, error) {
 	cfg := ucloud.NewConfig()
 	cfg.BaseUrl = endpoint
-	cfg.ProjectId = projectId
 	cfg.LogLevel = log.WarnLevel
 
 	cred := auth.NewCredential()
@@ -39,16 +37,15 @@ func NewClient(endpoint, publicKey, privateKey, projectId string, companyId, azG
 		timeout:   time.Duration(timeoutMs) * time.Millisecond,
 		batchMax:  batchMax,
 		companyId: companyId,
-		azGroup:   azGroup,
 	}, nil
 }
 
 // QueryInstant 查询瞬时值，自动分批
-func (c *Client) QueryInstant(ctx context.Context, productKey string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
+func (c *Client) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
 	// 分批
 	batches := c.splitBatches(metricInfos)
 	if len(batches) == 1 {
-		return c.queryInstantBatch(ctx, productKey, batches[0])
+		return c.queryInstantBatch(ctx, productKey, projectId, region, batches[0])
 	}
 
 	// 多批并发调用并合并结果
@@ -61,7 +58,7 @@ func (c *Client) QueryInstant(ctx context.Context, productKey string, metricInfo
 	for _, batch := range batches {
 		batch := batch
 		go func() {
-			resp, err := c.queryInstantBatch(ctx, productKey, batch)
+			resp, err := c.queryInstantBatch(ctx, productKey, projectId, region, batch)
 			results <- result{resp, err}
 		}()
 	}
@@ -81,12 +78,13 @@ func (c *Client) QueryInstant(ctx context.Context, productKey string, metricInfo
 }
 
 // queryInstantBatch 单批请求
-func (c *Client) queryInstantBatch(ctx context.Context, productKey string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
+func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
 	req := &QueryInstantRequest{
 		ProductKey:  productKey,
 		MetricInfos: metricInfos,
 		CompanyId:   c.companyId,
-		AzGroup:     c.azGroup,
+		ProjectId:   projectId,
+		Region:      region,
 	}
 	req.SetAction("QueryMetricDataSetInstant")
 

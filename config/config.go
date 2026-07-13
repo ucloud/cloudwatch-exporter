@@ -8,11 +8,11 @@ import (
 )
 
 type Config struct {
-	Server   ServerConfig   `toml:"server"`
-	FlameAPI FlameAPIConfig `toml:"flame_api"`
-	Poller   PollerConfig   `toml:"poller"`
-	Tenant   TenantConfig   `toml:"tenant"`
-	Scrape   []ScrapeItem   `toml:"scrape"`
+	Server     ServerConfig     `toml:"server"`
+	FlameAPI   FlameAPIConfig   `toml:"flame_api"`
+	Poller     PollerConfig     `toml:"poller"`
+	Credential CredentialConfig `toml:"credential"`
+	Scrape     []ScrapeItem     `toml:"scrape"`
 }
 
 type ServerConfig struct {
@@ -25,8 +25,6 @@ type FlameAPIConfig struct {
 	TimeoutMs   int    `toml:"timeout_ms"`
 	ReqBatchMax int    `toml:"req_batch_max"`
 	Concurrency int    `toml:"concurrency"`
-	PublicKey   string `toml:"public_key"`
-	PrivateKey  string `toml:"private_key"`
 }
 
 type PollerConfig struct {
@@ -34,10 +32,12 @@ type PollerConfig struct {
 	StaleMultiplier int `toml:"stale_multiplier"`
 }
 
-type TenantConfig struct {
-	CompanyId int64  `toml:"company_id"`
-	ProjectId string `toml:"project_id"`
-	AzGroup   int64  `toml:"az_group"`
+type CredentialConfig struct {
+	PublicKey  string `toml:"public_key"`
+	PrivateKey string `toml:"private_key"`
+	CompanyId  int64  `toml:"company_id"`
+	ProjectId  string `toml:"project_id"`
+	Region     string `toml:"region"`
 }
 
 type ScrapeItem struct {
@@ -46,6 +46,24 @@ type ScrapeItem struct {
 	Metrics         []string            `toml:"metrics"`
 	Tags            map[string][]string `toml:"tags"`
 	PollIntervalSec int                 `toml:"poll_interval_sec"`
+	ProjectId       string              `toml:"project_id"`
+	Region          string              `toml:"region"`
+}
+
+// GetProjectId 返回 scrape 的 project_id，没有则回退到全局
+func (s *ScrapeItem) GetProjectId(global string) string {
+	if s.ProjectId != "" {
+		return s.ProjectId
+	}
+	return global
+}
+
+// GetRegion 返回 scrape 的 region，没有则回退到全局
+func (s *ScrapeItem) GetRegion(global string) string {
+	if s.Region != "" {
+		return s.Region
+	}
+	return global
 }
 
 // Load 从文件加载配置，应用默认值并校验
@@ -103,20 +121,20 @@ func (c *Config) Validate() error {
 	if c.FlameAPI.Endpoint == "" {
 		return fmt.Errorf("flame_api.endpoint is required")
 	}
-	if c.FlameAPI.PublicKey == "" {
-		return fmt.Errorf("flame_api.public_key is required")
+	if c.Credential.PublicKey == "" {
+		return fmt.Errorf("credential.public_key is required")
 	}
-	if c.FlameAPI.PrivateKey == "" {
-		return fmt.Errorf("flame_api.private_key is required")
+	if c.Credential.PrivateKey == "" {
+		return fmt.Errorf("credential.private_key is required")
 	}
 	if c.FlameAPI.ReqBatchMax <= 0 {
 		return fmt.Errorf("flame_api.req_batch_max must be > 0")
 	}
-	if c.Tenant.CompanyId <= 0 {
-		return fmt.Errorf("tenant.company_id must be > 0")
+	if c.Credential.CompanyId <= 0 {
+		return fmt.Errorf("credential.company_id must be > 0")
 	}
-	if c.Tenant.ProjectId == "" {
-		return fmt.Errorf("tenant.project_id is required")
+	if c.Credential.ProjectId == "" {
+		return fmt.Errorf("credential.project_id is required")
 	}
 	if len(c.Scrape) == 0 {
 		return fmt.Errorf("at least one [[scrape]] entry is required")

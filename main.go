@@ -34,11 +34,9 @@ func main() {
 	// 创建客户端
 	cli, err := client.NewClient(
 		cfg.FlameAPI.Endpoint,
-		cfg.FlameAPI.PublicKey,
-		cfg.FlameAPI.PrivateKey,
-		cfg.Tenant.ProjectId,
-		cfg.Tenant.CompanyId,
-		cfg.Tenant.AzGroup,
+		cfg.Credential.PublicKey,
+		cfg.Credential.PrivateKey,
+		cfg.Credential.CompanyId,
 		cfg.FlameAPI.TimeoutMs,
 		cfg.FlameAPI.ReqBatchMax,
 	)
@@ -48,7 +46,7 @@ func main() {
 
 	// 创建存储和轮询器
 	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier)
+	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Credential.ProjectId, cfg.Credential.Region, cfg.Poller.StaleMultiplier)
 
 	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())
