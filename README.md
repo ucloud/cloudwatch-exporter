@@ -198,6 +198,9 @@ go build -o ucloud-exporter .
 | `project_id` | 是 | — | 项目 ID（必填） |
 | `region` | 是 | — | 地域（必填） |
 
+**获取凭证：**
+- `public_key` 和 `private_key` 可从 [UCloud API 密钥管理](https://console.ucloud.cn/uapi/apikey) 获取
+
 ### 轮询配置 ([poller])
 
 | 字段 | 必填 | 默认 | 说明 |
@@ -211,9 +214,9 @@ go build -o ucloud-exporter .
 
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
-| `product_key` | 是 | — | 产品标识（如 `uhost`、`udb`） |
+| `product_key` | 是 | — | 产品标识（如 `uhost`、`udb`），[支持的产品列表](https://docs.ucloud.cn/cloudwatch/metric/intro) |
 | `resource_ids` | 条件必填 | — | 资源 ID 列表（`all_metrics=false` 时必填） |
-| `metrics` | 条件必填 | — | 指标名称列表（`all_metrics=false` 时必填） |
+| `metrics` | 条件必填 | — | 指标名称列表（`all_metrics=false` 时必填），如 [UHost 指标参考](https://docs.ucloud.cn/cloudwatch/metric/uhost) |
 | `all_metrics` | 否 | `false` | 是否导出该产品的所有支持指标（`true` 时自动获取指标列表） |
 | `tags` | 否 | — | 上游查询标签过滤（`key = ["值1", "值2"]`），参与 resource×metric×tags 笛卡尔积展开 |
 | `poll_interval_sec` | 否 | 继承 `[poller].interval_sec` | 轮询间隔 |
