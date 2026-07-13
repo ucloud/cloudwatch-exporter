@@ -29,14 +29,14 @@ func main() {
 		log.Fatalf("[FATAL] load config: %v", err)
 	}
 
-	log.Printf("[INFO] config loaded: endpoint=%s, scrape_items=%d", cfg.FlameAPI.Endpoint, len(cfg.Scrape))
+	log.Printf("[INFO] config loaded: endpoint=%s, scrape_items=%d, credential=%s",
+		cfg.FlameAPI.Endpoint, len(cfg.Scrape), cfg.Credential.String())
 
 	// 创建客户端
 	cli, err := client.NewClient(
 		cfg.FlameAPI.Endpoint,
 		cfg.Credential.PublicKey,
 		cfg.Credential.PrivateKey,
-		cfg.Credential.CompanyId,
 		cfg.FlameAPI.TimeoutMs,
 		cfg.FlameAPI.ReqBatchMax,
 	)

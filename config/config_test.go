@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -17,7 +18,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "test_public_key"
 private_key = "test_private_key"
-company_id = 123
 project_id = "org-test"
 
 [[scrape]]
@@ -40,8 +40,8 @@ metrics = ["cpu_usage"]
 	if cfg.FlameAPI.Endpoint != "https://api.ucloud.cn" {
 		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.FlameAPI.Endpoint)
 	}
-	if cfg.Credential.CompanyId != 123 {
-		t.Errorf("expected company_id 123, got %d", cfg.Credential.CompanyId)
+	if cfg.Credential.ProjectId != "org-test" {
+		t.Errorf("expected project_id org-test, got %s", cfg.Credential.ProjectId)
 	}
 	if len(cfg.Scrape) != 1 {
 		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
@@ -59,7 +59,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-company_id = 123
 project_id = "org-test"
 
 [[scrape]]
@@ -100,6 +99,47 @@ metrics = ["cpu"]
 	}
 }
 
+func TestLoad_EnvOverride(t *testing.T) {
+	content := `
+[flame_api]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "toml_public"
+private_key = "toml_private"
+project_id = "org-test"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	// 设置环境变量
+	os.Setenv("UCLOUD_PUBLIC_KEY", "env_public")
+	os.Setenv("UCLOUD_PRIVATE_KEY", "env_private")
+	defer func() {
+		os.Unsetenv("UCLOUD_PUBLIC_KEY")
+		os.Unsetenv("UCLOUD_PRIVATE_KEY")
+	}()
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	// 验证环境变量覆盖了配置文件
+	if cfg.Credential.PublicKey != "env_public" {
+		t.Errorf("expected public_key env_public, got %s", cfg.Credential.PublicKey)
+	}
+	if cfg.Credential.PrivateKey != "env_private" {
+		t.Errorf("expected private_key env_private, got %s", cfg.Credential.PrivateKey)
+	}
+}
+
 func TestLoad_ValidationErrors(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -129,7 +169,6 @@ metrics = ["cpu"]
 endpoint = "https://api.ucloud.cn"
 [credential]
 private_key = "sk"
-company_id = 123
 project_id = "org-test"
 [[scrape]]
 product_key = "cvm"
@@ -139,20 +178,19 @@ metrics = ["cpu"]
 			wantErr: "credential.public_key is required",
 		},
 		{
-			name: "missing company_id",
+			name: "missing project_id",
 			content: `
 [flame_api]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
 `,
-			wantErr: "credential.company_id must be > 0",
+			wantErr: "credential.project_id is required",
 		},
 		{
 			name: "empty scrape",
@@ -162,7 +200,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-company_id = 123
 project_id = "org-test"
 `,
 			wantErr: "at least one [[scrape]] entry is required",
@@ -175,7 +212,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-company_id = 123
 project_id = "org-test"
 [[scrape]]
 resource_ids = ["uhost-1"]
@@ -191,7 +227,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-company_id = 123
 project_id = "org-test"
 [[scrape]]
 product_key = "cvm"
@@ -233,6 +268,77 @@ func TestLoad_InvalidTOML(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for invalid TOML")
 	}
+}
+
+func TestCredentialConfig_String(t *testing.T) {
+	cred := CredentialConfig{
+		PublicKey:  "abcd1234567890",
+		PrivateKey: "secretkey123456",
+		ProjectId:  "org-test",
+		Region:     "cn-bj2",
+	}
+
+	str := cred.String()
+
+	// 验证敏感字段被遮蔽
+	if contains(str, "1234567890") {
+		t.Error("PublicKey should be masked but full key is visible")
+	}
+	if contains(str, "secretkey123456") {
+		t.Error("PrivateKey should be masked but full key is visible")
+	}
+	if !contains(str, "abcd***") {
+		t.Error("PublicKey should show first 4 chars + ***")
+	}
+	if !contains(str, "PrivateKey=***") {
+		t.Error("PrivateKey should be completely masked")
+	}
+	// 验证非敏感字段正常显示
+	if !contains(str, "org-test") || !contains(str, "cn-bj2") {
+		t.Error("Non-sensitive fields should be visible")
+	}
+}
+
+func TestCredentialConfig_MarshalJSON(t *testing.T) {
+	cred := CredentialConfig{
+		PublicKey:  "real_public_key",
+		PrivateKey: "real_private_key",
+		ProjectId:  "org-test",
+		Region:     "test",
+	}
+
+	jsonData, err := json.Marshal(cred)
+	if err != nil {
+		t.Fatalf("Marshal failed: %v", err)
+	}
+
+	jsonStr := string(jsonData)
+
+	// 验证敏感字段被遮蔽
+	if contains(jsonStr, "real_public_key") {
+		t.Error("PublicKey should be redacted in JSON")
+	}
+	if contains(jsonStr, "real_private_key") {
+		t.Error("PrivateKey should be redacted in JSON")
+	}
+	if !contains(jsonStr, "[REDACTED]") {
+		t.Error("Should contain [REDACTED] marker")
+	}
+}
+
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) && (s == substr || len(s) > len(substr) &&
+		(s[:len(substr)] == substr || s[len(s)-len(substr):] == substr ||
+		len(s) > len(substr)+1 && containsMiddle(s, substr)))
+}
+
+func containsMiddle(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }
 
 // createTempConfig 创建临时配置文件

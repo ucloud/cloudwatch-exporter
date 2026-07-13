@@ -22,7 +22,6 @@ type QueryInstantRequest struct {
 	request.CommonBase
 	ProductKey  string          `json:"ProductKey"`
 	MetricInfos []MetricReqInfo `json:"MetricInfos"`
-	CompanyId   int64           `json:"CompanyId"`
 	ProjectId   string          `json:"ProjectId"`
 	Region      string          `json:"Region"`
 }
@@ -30,16 +29,20 @@ type QueryInstantRequest struct {
 // QueryInstantResponse 瞬时值查询响应
 type QueryInstantResponse struct {
 	response.CommonBase
+	Data QueryInstantData `json:"Data"`
+}
+
+type QueryInstantData struct {
 	List               []MetricInfo `json:"List"`
 	InvalidResourceIds []string     `json:"InvalidResourceIds"`
 }
 
 type MetricInfo struct {
-	Metric  string         `json:"Metric"`
-	Tags    []string       `json:"Tags"`
-	Results []MetricValues `json:"Results"`
-	ErrCode int            `json:"ErrCode"`
-	ErrMsg  string         `json:"ErrMsg"`
+	Metric  string            `json:"Metric"`
+	Tags    map[string]string `json:"Tags"`
+	Results []MetricValues    `json:"Results"`
+	ErrCode int               `json:"ErrCode"`
+	ErrMsg  string            `json:"ErrMsg"`
 }
 
 type MetricValues struct {

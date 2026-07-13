@@ -112,27 +112,30 @@ func (p *Poller) pollOnce(ctx context.Context, item config.ScrapeItem) {
 	}
 
 	// 转换为 Sample 并写入 store
-	samples := p.convertToSamples(item.ProductKey, item.PollIntervalSec, resp)
+	samples := p.convertToSamples(item, projectId, region, resp)
 	p.store.PutBatch(samples)
 
-	log.Printf("[INFO] polled %s: %d metrics, %d samples", item.ProductKey, len(resp.List), len(samples))
+	log.Printf("[INFO] polled %s: %d metrics, %d samples", item.ProductKey, len(resp.Data.List), len(samples))
 }
 
 // convertToSamples 将上游响应转为 Sample 列表
-func (p *Poller) convertToSamples(productKey string, pollIntervalSec int, resp *client.QueryInstantResponse) []Sample {
+func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region string, resp *client.QueryInstantResponse) []Sample {
 	now := time.Now().Unix()
-	staleAt := now + int64(pollIntervalSec*p.staleMultiplier)
+	staleAt := now + int64(item.PollIntervalSec*p.staleMultiplier)
 
 	var samples []Sample
-	for _, metricInfo := range resp.List {
+	for _, metricInfo := range resp.Data.List {
 		for _, result := range metricInfo.Results {
 			for _, point := range result.Values {
 				samples = append(samples, Sample{
-					ProductKey:   productKey,
+					ProductKey:   item.ProductKey,
 					Metric:       metricInfo.Metric,
 					ResourceId:   result.ResourceId,
 					ResourceName: result.ResourceName,
+					Region:       region,
+					ProjectId:    projectId,
 					TagMap:       result.TagMap,
+					Labels:       item.Labels,
 					Value:        point.Value,
 					Timestamp:    point.Timestamp,
 					StaleAt:      staleAt,

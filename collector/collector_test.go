@@ -221,6 +221,86 @@ func TestCollector_MultipleResources(t *testing.T) {
 	}
 }
 
+func TestCollector_CustomLabels(t *testing.T) {
+	now := time.Now().Unix()
+	store := &mockStore{
+		samples: []poller.Sample{
+			{
+				ProductKey: "cvm",
+				Metric:     "cpu_usage",
+				ResourceId: "uhost-123",
+				Region:     "cn-bj2",
+				ProjectId:  "org-abc",
+				Labels:     map[string]string{"env": "prod", "az": "custom"},
+				TagMap:     map[string]string{"az": "cn-bj2-02"}, // 与 Labels 同名，TagMap 优先
+				Value:      45.5,
+				Timestamp:  now,
+			},
+		},
+	}
+
+	c := NewUCloudCollector(store)
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(c)
+
+	metricFamilies, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather failed: %v", err)
+	}
+	if len(metricFamilies) != 1 {
+		t.Fatalf("expected 1 metric family, got %d", len(metricFamilies))
+	}
+
+	labelMap := make(map[string]string)
+	for _, label := range metricFamilies[0].GetMetric()[0].GetLabel() {
+		labelMap[label.GetName()] = label.GetValue()
+	}
+
+	if labelMap["region"] != "cn-bj2" {
+		t.Errorf("expected region=cn-bj2, got %q", labelMap["region"])
+	}
+	if labelMap["project_id"] != "org-abc" {
+		t.Errorf("expected project_id=org-abc, got %q", labelMap["project_id"])
+	}
+	if labelMap["env"] != "prod" {
+		t.Errorf("expected env=prod, got %q", labelMap["env"])
+	}
+	// TagMap 优先：az 应为上游值而非自定义值
+	if labelMap["az"] != "cn-bj2-02" {
+		t.Errorf("expected az=cn-bj2-02 (TagMap 优先), got %q", labelMap["az"])
+	}
+}
+
+func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
+	now := time.Now().Unix()
+	store := &mockStore{
+		samples: []poller.Sample{
+			{
+				ProductKey: "cvm",
+				Metric:     "cpu_usage",
+				ResourceId: "uhost-123",
+				Value:      45.5,
+				Timestamp:  now,
+			},
+		},
+	}
+
+	c := NewUCloudCollector(store)
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(c)
+
+	metricFamilies, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather failed: %v", err)
+	}
+
+	for _, label := range metricFamilies[0].GetMetric()[0].GetLabel() {
+		if label.GetName() == "region" || label.GetName() == "project_id" {
+			t.Errorf("expected %s label to be omitted when empty", label.GetName())
+		}
+	}
+}
+
 func TestSanitizeMetricName(t *testing.T) {
 	tests := []struct {
 		input    string

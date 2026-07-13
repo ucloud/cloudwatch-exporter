@@ -11,7 +11,10 @@ type Sample struct {
 	Metric       string
 	ResourceId   string
 	ResourceName string
+	Region       string
+	ProjectId    string
 	TagMap       map[string]string
+	Labels       map[string]string // scrape 配置的自定义静态标签
 	Value        float64
 	Timestamp    int64
 	StaleAt      int64 // 超过此时间戳视为过期

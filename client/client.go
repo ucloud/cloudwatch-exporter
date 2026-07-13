@@ -12,15 +12,14 @@ import (
 
 // Client 封装 UCloud SDK 的通用网关调用
 type Client struct {
-	client    *ucloud.Client
-	endpoint  string
-	timeout   time.Duration
-	batchMax  int
-	companyId int64
+	client   *ucloud.Client
+	endpoint string
+	timeout  time.Duration
+	batchMax int
 }
 
 // NewClient 构建客户端
-func NewClient(endpoint, publicKey, privateKey string, companyId int64, timeoutMs, batchMax int) (*Client, error) {
+func NewClient(endpoint, publicKey, privateKey string, timeoutMs, batchMax int) (*Client, error) {
 	cfg := ucloud.NewConfig()
 	cfg.BaseUrl = endpoint
 	cfg.LogLevel = log.WarnLevel
@@ -32,11 +31,10 @@ func NewClient(endpoint, publicKey, privateKey string, companyId int64, timeoutM
 	client := ucloud.NewClient(&cfg, &cred)
 
 	return &Client{
-		client:    client,
-		endpoint:  endpoint,
-		timeout:   time.Duration(timeoutMs) * time.Millisecond,
-		batchMax:  batchMax,
-		companyId: companyId,
+		client:   client,
+		endpoint: endpoint,
+		timeout:  time.Duration(timeoutMs) * time.Millisecond,
+		batchMax: batchMax,
 	}, nil
 }
 
@@ -70,8 +68,8 @@ func (c *Client) QueryInstant(ctx context.Context, productKey, projectId, region
 		if res.err != nil {
 			return nil, fmt.Errorf("batch %d failed: %w", i, res.err)
 		}
-		merged.List = append(merged.List, res.resp.List...)
-		merged.InvalidResourceIds = append(merged.InvalidResourceIds, res.resp.InvalidResourceIds...)
+		merged.Data.List = append(merged.Data.List, res.resp.Data.List...)
+		merged.Data.InvalidResourceIds = append(merged.Data.InvalidResourceIds, res.resp.Data.InvalidResourceIds...)
 	}
 
 	return merged, nil
@@ -82,7 +80,6 @@ func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, r
 	req := &QueryInstantRequest{
 		ProductKey:  productKey,
 		MetricInfos: metricInfos,
-		CompanyId:   c.companyId,
 		ProjectId:   projectId,
 		Region:      region,
 	}
@@ -91,12 +88,20 @@ func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, r
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
+	// 调用前记录请求
+	log.Printf("[DEBUG] QueryInstant request: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v",
+		req.ProductKey, req.ProjectId, req.Region, req.MetricInfos)
+
 	// 用 SDK 的 InvokeAction 通用调用（自动签名）
 	respBody := &QueryInstantResponse{}
 	err := c.client.InvokeAction("QueryMetricDataSetInstant", req, respBody)
 	if err != nil {
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
+
+	// 调用后记录完整响应
+	log.Printf("[DEBUG] QueryInstant response: RetCode=%d, Message=%s, List length=%d, InvalidResourceIds=%v",
+		respBody.RetCode, respBody.Message, len(respBody.Data.List), respBody.Data.InvalidResourceIds)
 
 	if respBody.RetCode != 0 {
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)

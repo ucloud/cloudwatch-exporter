@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 
@@ -35,9 +36,30 @@ type PollerConfig struct {
 type CredentialConfig struct {
 	PublicKey  string `toml:"public_key"`
 	PrivateKey string `toml:"private_key"`
-	CompanyId  int64  `toml:"company_id"`
 	ProjectId  string `toml:"project_id"`
 	Region     string `toml:"region"`
+}
+
+// String 实现安全的字符串输出，遮蔽敏感凭证
+func (c CredentialConfig) String() string {
+	publicKeyMask := "***"
+	if len(c.PublicKey) > 4 {
+		publicKeyMask = c.PublicKey[:4] + "***"
+	}
+	return fmt.Sprintf("ProjectId=%s, Region=%s, PublicKey=%s, PrivateKey=***",
+		c.ProjectId, c.Region, publicKeyMask)
+}
+
+// MarshalJSON 实现 JSON 序列化时遮蔽敏感字段
+func (c CredentialConfig) MarshalJSON() ([]byte, error) {
+	type credential CredentialConfig
+	cn := credential{
+		PublicKey:  "[REDACTED]",
+		PrivateKey: "[REDACTED]",
+		ProjectId:  c.ProjectId,
+		Region:     c.Region,
+	}
+	return json.Marshal(cn)
 }
 
 type ScrapeItem struct {
@@ -45,6 +67,7 @@ type ScrapeItem struct {
 	ResourceIds     []string            `toml:"resource_ids"`
 	Metrics         []string            `toml:"metrics"`
 	Tags            map[string][]string `toml:"tags"`
+	Labels          map[string]string   `toml:"labels"`
 	PollIntervalSec int                 `toml:"poll_interval_sec"`
 	ProjectId       string              `toml:"project_id"`
 	Region          string              `toml:"region"`
@@ -101,6 +124,14 @@ func Load(path string) (*Config, error) {
 		cfg.Poller.StaleMultiplier = 3
 	}
 
+	// 环境变量覆盖凭证
+	if pubKey := os.Getenv("UCLOUD_PUBLIC_KEY"); pubKey != "" {
+		cfg.Credential.PublicKey = pubKey
+	}
+	if privKey := os.Getenv("UCLOUD_PRIVATE_KEY"); privKey != "" {
+		cfg.Credential.PrivateKey = privKey
+	}
+
 	// 补齐 ScrapeItem 的 poll_interval_sec
 	for i := range cfg.Scrape {
 		if cfg.Scrape[i].PollIntervalSec == 0 {
@@ -129,9 +160,6 @@ func (c *Config) Validate() error {
 	}
 	if c.FlameAPI.ReqBatchMax <= 0 {
 		return fmt.Errorf("flame_api.req_batch_max must be > 0")
-	}
-	if c.Credential.CompanyId <= 0 {
-		return fmt.Errorf("credential.company_id must be > 0")
 	}
 	if c.Credential.ProjectId == "" {
 		return fmt.Errorf("credential.project_id is required")

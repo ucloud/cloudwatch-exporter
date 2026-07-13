@@ -24,14 +24,16 @@ func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, re
 
 func TestPoller_PollOnce_Success(t *testing.T) {
 	mockResp := &client.QueryInstantResponse{
-		List: []client.MetricInfo{
-			{
-				Metric: "cpu_usage",
-				Results: []client.MetricValues{
-					{
-						ResourceId: "uhost-123",
-						Values: []client.MetricPoint{
-							{Timestamp: time.Now().Unix(), Value: 45.5},
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric: "cpu_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values: []client.MetricPoint{
+								{Timestamp: time.Now().Unix(), Value: 45.5},
+							},
 						},
 					},
 				},
@@ -109,22 +111,24 @@ func TestPoller_PollOnce_ClientError(t *testing.T) {
 
 func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 	mockResp := &client.QueryInstantResponse{
-		List: []client.MetricInfo{
-			{
-				Metric: "cpu_usage",
-				Results: []client.MetricValues{
-					{
-						ResourceId: "uhost-123",
-						Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 45.5}},
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric: "cpu_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 45.5}},
+						},
 					},
 				},
-			},
-			{
-				Metric: "mem_usage",
-				Results: []client.MetricValues{
-					{
-						ResourceId: "uhost-123",
-						Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 60.2}},
+				{
+					Metric: "mem_usage",
+					Results: []client.MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 60.2}},
+						},
 					},
 				},
 			},

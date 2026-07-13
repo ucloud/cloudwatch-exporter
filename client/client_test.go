@@ -14,7 +14,6 @@ func TestNewClient(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		100,
 		5000,
 		50,
 	)
@@ -38,14 +37,16 @@ func TestNewClient(t *testing.T) {
 
 func TestQueryInstant_Success(t *testing.T) {
 	mockResp := QueryInstantResponse{
-		List: []MetricInfo{
-			{
-				Metric: "cpu_usage",
-				Results: []MetricValues{
-					{
-						ResourceId: "uhost-123",
-						Values: []MetricPoint{
-							{Timestamp: 1720800000, Value: 45.5},
+		Data: QueryInstantData{
+			List: []MetricInfo{
+				{
+					Metric: "cpu_usage",
+					Results: []MetricValues{
+						{
+							ResourceId: "uhost-123",
+							Values: []MetricPoint{
+								{Timestamp: 1720800000, Value: 45.5},
+							},
 						},
 					},
 				},
@@ -69,7 +70,6 @@ func TestQueryInstant_Success(t *testing.T) {
 		server.URL,
 		"test_public",
 		"test_private",
-		100,
 		5000,
 		50,
 	)
@@ -90,20 +90,20 @@ func TestQueryInstant_Success(t *testing.T) {
 		t.Fatalf("QueryInstant failed: %v", err)
 	}
 
-	if len(resp.List) != 1 {
-		t.Fatalf("expected 1 metric, got %d", len(resp.List))
+	if len(resp.Data.List) != 1 {
+		t.Fatalf("expected 1 metric, got %d", len(resp.Data.List))
 	}
-	if resp.List[0].Metric != "cpu_usage" {
-		t.Errorf("expected metric cpu_usage, got %s", resp.List[0].Metric)
+	if resp.Data.List[0].Metric != "cpu_usage" {
+		t.Errorf("expected metric cpu_usage, got %s", resp.Data.List[0].Metric)
 	}
-	if len(resp.List[0].Results) != 1 {
-		t.Fatalf("expected 1 result, got %d", len(resp.List[0].Results))
+	if len(resp.Data.List[0].Results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(resp.Data.List[0].Results))
 	}
-	if len(resp.List[0].Results[0].Values) != 1 {
-		t.Fatalf("expected 1 value, got %d", len(resp.List[0].Results[0].Values))
+	if len(resp.Data.List[0].Results[0].Values) != 1 {
+		t.Fatalf("expected 1 value, got %d", len(resp.Data.List[0].Results[0].Values))
 	}
-	if resp.List[0].Results[0].Values[0].Value != 45.5 {
-		t.Errorf("expected value 45.5, got %f", resp.List[0].Results[0].Values[0].Value)
+	if resp.Data.List[0].Results[0].Values[0].Value != 45.5 {
+		t.Errorf("expected value 45.5, got %f", resp.Data.List[0].Results[0].Values[0].Value)
 	}
 }
 
@@ -117,7 +117,6 @@ func TestQueryInstant_HTTPError(t *testing.T) {
 		server.URL,
 		"test_public",
 		"test_private",
-		100,
 		5000,
 		50,
 	)
@@ -144,7 +143,6 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		100,
 		5000,
 		50,
 	)
@@ -164,7 +162,6 @@ func TestSplitBatches(t *testing.T) {
 		"https://api.ucloud.cn",
 		"test_public",
 		"test_private",
-		100,
 		5000,
 		3, // batchMax = 3
 	)
