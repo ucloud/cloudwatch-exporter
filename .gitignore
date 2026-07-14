@@ -1,7 +1,7 @@
 /.claude
 
 # Binary（仅锚定仓库根，避免误伤 deploy/ucloud-exporter/ 目录）
-/ucloud-exporter
+/cloudwatch-exporter
 /bin/
 
 # Config

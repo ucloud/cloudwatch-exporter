@@ -9,14 +9,16 @@ import (
 
 // MetricReqInfo 单个指标请求项（展开后）
 type MetricReqInfo struct {
-	Metric     string        `json:"Metric"`
-	ResourceId string        `json:"ResourceId"`
-	TagList    []MetricTagKV `json:"TagList,omitempty"`
+	Metric       string         `json:"Metric"`
+	ResourceId   string         `json:"ResourceId"`
+	Tags         map[string][]string `json:"Tags,omitempty"`
+	TagList      []MetricReqTag `json:"TagList,omitempty"`
+	TagOperation string         `json:"TagOperation,omitempty"`
 }
 
-type MetricTagKV struct {
-	Key    string   `json:"Key"`
-	Values []string `json:"Values"`
+type MetricReqTag struct {
+	TagKey    string   `json:"TagKey"`
+	TagValues []string `json:"TagValues"`
 }
 
 // QueryInstantRequest 瞬时值查询请求（嵌入 SDK CommonBase）
@@ -35,8 +37,7 @@ type QueryInstantResponse struct {
 }
 
 type QueryInstantData struct {
-	List               []MetricInfo `json:"List"`
-	InvalidResourceIds []string     `json:"InvalidResourceIds"`
+	List []MetricInfo `json:"List"`
 }
 
 type MetricInfo struct {
@@ -57,6 +58,12 @@ type MetricValues struct {
 type MetricPoint struct {
 	Timestamp int64   `json:"Timestamp"`
 	Value     float64 `json:"Value"`
+}
+
+// MetricDef 指标定义（名称 + 上报频率），由 GetProductMetrics 返回
+type MetricDef struct {
+	Metric      string
+	FrequencyMs int32
 }
 
 // GetProductMetricsRequest 获取产品指标列表请求

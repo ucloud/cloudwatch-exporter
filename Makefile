@@ -1,5 +1,5 @@
 SHELL=/bin/zsh
-SERVICE = ucloud-exporter
+SERVICE = cloudwatch-exporter
 CI_COMMIT_REF_NAME =
 CI_COMMIT_SHORT_SHA =
 LDFLAGS := -extldflags '-static' -n  -X 'main.Version=$(CI_COMMIT_REF_NAME)'  -X 'main.CommitSHA=$(CI_COMMIT_SHORT_SHA)' -X 'main.BuildTime=`date`'

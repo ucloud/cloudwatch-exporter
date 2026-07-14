@@ -18,13 +18,13 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "test_public_key"
 private_key = "test_private_key"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
 `
 
 	tmpFile := createTempConfig(t, content)
@@ -41,14 +41,17 @@ metrics = ["cpu_usage"]
 	if cfg.CloudWatch.Endpoint != "https://api.ucloud.cn" {
 		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.CloudWatch.Endpoint)
 	}
-	if cfg.Credential.ProjectId != "org-test" {
-		t.Errorf("expected project_id org-test, got %s", cfg.Credential.ProjectId)
-	}
 	if len(cfg.Scrape) != 1 {
 		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
 	}
 	if cfg.Scrape[0].ProductKey != "cvm" {
 		t.Errorf("expected product_key cvm, got %s", cfg.Scrape[0].ProductKey)
+	}
+	if cfg.Scrape[0].ProjectId != "org-test" {
+		t.Errorf("expected scrape project_id org-test, got %s", cfg.Scrape[0].ProjectId)
+	}
+	if cfg.Scrape[0].Region != "cn-bj2" {
+		t.Errorf("expected scrape region cn-bj2, got %s", cfg.Scrape[0].Region)
 	}
 }
 
@@ -60,13 +63,13 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `
 
 	tmpFile := createTempConfig(t, content)
@@ -90,14 +93,8 @@ metrics = ["cpu"]
 	if cfg.CloudWatch.Concurrency != 20 {
 		t.Errorf("expected default concurrency 20, got %d", cfg.CloudWatch.Concurrency)
 	}
-	if cfg.Poller.IntervalSec != 60 {
-		t.Errorf("expected default interval_sec 60, got %d", cfg.Poller.IntervalSec)
-	}
 	if cfg.Poller.StaleMultiplier != 3 {
 		t.Errorf("expected default stale_multiplier 3, got %d", cfg.Poller.StaleMultiplier)
-	}
-	if cfg.Scrape[0].PollIntervalSec != 60 {
-		t.Errorf("expected scrape poll_interval_sec inherit default 60, got %d", cfg.Scrape[0].PollIntervalSec)
 	}
 }
 
@@ -110,13 +107,13 @@ concurrency = 50  # 超过最大值 20
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `
 
 	tmpFile := createTempConfig(t, content)
@@ -141,13 +138,13 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "toml_public"
 private_key = "toml_private"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `
 
 	tmpFile := createTempConfig(t, content)
@@ -188,13 +185,12 @@ func TestLoad_ValidationErrors(t *testing.T) {
 [credential]
 public_key = "pk"
 private_key = "sk"
-company_id = 123
-project_id = "org-test"
-region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `,
 			wantErr: "cloudwatch.endpoint is required",
 		},
@@ -205,46 +201,14 @@ metrics = ["cpu"]
 endpoint = "https://api.ucloud.cn"
 [credential]
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `,
 			wantErr: "credential.public_key is required",
-		},
-		{
-			name: "missing project_id",
-			content: `
-[cloudwatch]
-endpoint = "https://api.ucloud.cn"
-[credential]
-public_key = "pk"
-private_key = "sk"
-region = "cn-bj2"
-[[scrape]]
-product_key = "cvm"
-resource_ids = ["uhost-1"]
-metrics = ["cpu"]
-`,
-			wantErr: "credential.project_id is required",
-		},
-		{
-			name: "missing region",
-			content: `
-[cloudwatch]
-endpoint = "https://api.ucloud.cn"
-[credential]
-public_key = "pk"
-private_key = "sk"
-project_id = "org-test"
-[[scrape]]
-product_key = "cvm"
-resource_ids = ["uhost-1"]
-metrics = ["cpu"]
-`,
-			wantErr: "credential.region is required",
 		},
 		{
 			name: "empty scrape",
@@ -254,8 +218,6 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 `,
 			wantErr: "at least one [[scrape]] entry is required",
 		},
@@ -267,11 +229,11 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 [[scrape]]
 resource_ids = ["uhost-1"]
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `,
 			wantErr: "scrape[0].product_key is required",
 		},
@@ -283,11 +245,11 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 [[scrape]]
 product_key = "cvm"
 metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
 `,
 			wantErr: "scrape[0].resource_ids is required when all_metrics=false",
 		},
@@ -317,13 +279,13 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
 tags = { status = ["Running", "Stopped"], env = ["prod"] }
 `
 
@@ -370,13 +332,13 @@ endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
 private_key = "sk"
-project_id = "org-test"
-region = "cn-bj2"
 
 [[scrape]]
 product_key = "cvm"
 resource_ids = ["uhost-1"]
 metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
 `
 
 	tmpFile := createTempConfig(t, content)
@@ -414,8 +376,6 @@ func TestCredentialConfig_String(t *testing.T) {
 	cred := CredentialConfig{
 		PublicKey:  "abcd1234567890",
 		PrivateKey: "secretkey123456",
-		ProjectId:  "org-test",
-		Region:     "cn-bj2",
 	}
 
 	str := cred.String()
@@ -433,18 +393,12 @@ func TestCredentialConfig_String(t *testing.T) {
 	if !contains(str, "PrivateKey=***") {
 		t.Error("PrivateKey should be completely masked")
 	}
-	// 验证非敏感字段正常显示
-	if !contains(str, "org-test") || !contains(str, "cn-bj2") {
-		t.Error("Non-sensitive fields should be visible")
-	}
 }
 
 func TestCredentialConfig_MarshalJSON(t *testing.T) {
 	cred := CredentialConfig{
 		PublicKey:  "real_public_key",
 		PrivateKey: "real_private_key",
-		ProjectId:  "org-test",
-		Region:     "test",
 	}
 
 	jsonData, err := json.Marshal(cred)

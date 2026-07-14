@@ -1,6 +1,6 @@
-# UCloud Exporter
+# CloudWatch Exporter
 
-UCloud 云监控 Prometheus Exporter，用于采集 UCloud 云产品监控指标并暴露为 Prometheus 标准格式。
+UCloud CloudWatch 监控 Prometheus Exporter，用于采集 UCloud 云产品监控指标并暴露为 Prometheus 标准格式。
 
 ## 特性
 
@@ -35,22 +35,18 @@ concurrency    = 20                         # 后台轮询并发数（CloudWatch
 [credential]
 public_key     = "YOUR_PUBLIC_KEY"          # UCloud 公钥（必填）
 private_key    = "YOUR_PRIVATE_KEY"         # UCloud 私钥（必填）
-project_id     = "org-xxxxxx"               # 项目 ID（必填）
-region         = "cn-bj2"                   # 地域（必填）
 
 [poller]
-interval_sec     = 60   # 默认轮询间隔（秒）
-stale_multiplier = 3    # 过期倍数（超过 interval*multiplier 未更新则停止暴露）
+stale_multiplier = 3    # 过期倍数（超过 采集间隔*multiplier 未更新则停止暴露）
 
 # 采集配置（可配置多个）
 [[scrape]]
 product_key  = "uhost"                     # 产品标识（必填）
 resource_ids = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（必填）
 metrics      = ["cpu_usage", "mem_usage"]  # 指标名称列表（必填）
+project_id   = "org-xxxxxx"                # 项目 ID（必填）
+region       = "cn-bj2"                    # 地域（必填）
 all_metrics  = false                       # 是否导出该产品的所有指标（默认 false）
-poll_interval_sec = 60                     # 可选：覆盖默认轮询间隔
-project_id   = "org-xxxxxx"                # 可选：覆盖全局项目 ID
-region       = "cn-sh2"                    # 可选：覆盖全局地域
 ```
 
 ### 2. 环境变量（可选）
@@ -65,13 +61,13 @@ export UCLOUD_PRIVATE_KEY="your_private_key"
 或直接在启动命令中指定：
 
 ```bash
-UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./ucloud-exporter -p 9105 -config config/config.toml
+UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwatch-exporter -p 9105 -config config/config.toml
 ```
 
 ### 3. 启动
 
 ```bash
-./ucloud-exporter -config config/config.toml
+./cloudwatch-exporter -config config/config.toml
 ```
 
 可选参数：
@@ -82,21 +78,21 @@ UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./ucloud-e
 
 ```bash
 # 使用默认配置文件
-./ucloud-exporter
+./cloudwatch-exporter
 
 # 指定配置文件和端口
-./ucloud-exporter -config config/config.toml -p 9106
+./cloudwatch-exporter -config config/config.toml -p 9106
 
 # 通过环境变量传入凭证
 export UCLOUD_PUBLIC_KEY="your_public_key"
 export UCLOUD_PRIVATE_KEY="your_private_key"
-./ucloud-exporter -config config/config.toml
+./cloudwatch-exporter -config config/config.toml
 ```
 
 启动日志示例（凭证已自动遮蔽）：
 
 ```
-[INFO] config loaded: endpoint=https://api.ucloud.cn, scrape_items=1, credential=ProjectId=org-xxxxxx, Region=cn-bj2, PublicKey=4Dx6***, PrivateKey=***
+[INFO] config loaded: endpoint=https://api.ucloud.cn, scrape_items=1, credential=PublicKey=4Dx6***, PrivateKey=***
 [INFO] poller started with 1 scrape items
 [INFO] prometheus collector registered
 [INFO] server listening on :9105/metrics
@@ -139,19 +135,19 @@ ucloud_<metric_name>{labels...}
 ### 构建镜像
 
 ```bash
-docker build -t ucloud-exporter:latest .
+docker build -t cloudwatch-exporter:latest .
 ```
 
 ### 运行容器
 
 ```bash
 docker run -d \
-  --name ucloud-exporter \
+  --name cloudwatch-exporter \
   -p 9105:9105 \
   -v $(pwd)/config:/app/config:ro \
   -e UCLOUD_PUBLIC_KEY="your_public_key" \
   -e UCLOUD_PRIVATE_KEY="your_private_key" \
-  ucloud-exporter:latest
+  cloudwatch-exporter:latest
 ```
 
 ## 开发
@@ -185,7 +181,7 @@ make build
 |------|------|------|------|
 | `endpoint` | 是 | — | CloudWatch API 网关地址 |
 | `timeout_ms` | 否 | `8000` | 单次请求超时（毫秒） |
-| `concurrency` | 否 | `20` | 后台轮询并发数，最大 20（CloudWatch QueryInstant 接口限制） |
+| `concurrency` | 否 | `20` | 后台轮询并发数，上限 20 |
 
 **注意：** 单批请求数固定为 10（CloudWatch API 限制单次最多 10 个 series），代码中自动分批处理。
 
@@ -193,20 +189,26 @@ make build
 
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
-| `public_key` | 是 | — | UCloud 公钥，可用环境变量 `UCLOUD_PUBLIC_KEY` 覆盖 |
-| `private_key` | 是 | — | UCloud 私钥，可用环境变量 `UCLOUD_PRIVATE_KEY` 覆盖 |
-| `project_id` | 是 | — | 项目 ID（必填） |
-| `region` | 是 | — | 地域（必填） |
+| `public_key` | 是 | — | UCloud 公钥 |
+| `private_key` | 是 | — | UCloud 私钥 |
+
+支持环境变量 `UCLOUD_PUBLIC_KEY` / `UCLOUD_PRIVATE_KEY` 覆盖。
 
 **获取凭证：**
 - `public_key` 和 `private_key` 可从 [UCloud API 密钥管理](https://console.ucloud.cn/uapi/apikey) 获取
 
 ### 轮询配置 ([poller])
 
+采集间隔由 `GetProductMetrics` API 返回的指标上报频率（`FrequencyMs`）自动决定，
+不同频率的指标分为独立轮询组各自采集。
+
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
-| `interval_sec` | 否 | `60` | 默认轮询间隔（秒） |
-| `stale_multiplier` | 否 | `3` | 过期倍数（超过 `interval_sec * stale_multiplier` 未更新则停止暴露） |
+| `stale_multiplier` | 否 | `3` | 过期倍数 |
+
+- 启动时调用 `GetProductMetrics` API 获取每个产品的指标列表及上报频率
+- 指标按 `FrequencyMs` 分组，每组以 `FrequencyMs / 1000` 秒为间隔独立轮询
+- 若 `FrequencyMs` 为 0 或 API 调用失败，降级使用默认 60s 间隔
 
 ### 采集配置 ([[scrape]])
 
@@ -214,14 +216,14 @@ make build
 
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
-| `product_key` | 是 | — | 产品标识（如 `uhost`、`udb`），[支持的产品列表](https://docs.ucloud.cn/cloudwatch/metric/intro) |
-| `resource_ids` | 条件必填 | — | 资源 ID 列表（`all_metrics=false` 时必填） |
-| `metrics` | 条件必填 | — | 指标名称列表（`all_metrics=false` 时必填），如 [UHost 指标参考](https://docs.ucloud.cn/cloudwatch/metric/uhost) |
-| `all_metrics` | 否 | `false` | 是否导出该产品的所有支持指标（`true` 时自动获取指标列表） |
-| `tags` | 否 | — | 上游查询标签过滤（`key = ["值1", "值2"]`），参与 resource×metric×tags 笛卡尔积展开 |
-| `poll_interval_sec` | 否 | 继承 `[poller].interval_sec` | 轮询间隔 |
-| `project_id` | 否 | 继承 `[credential].project_id` | 项目 ID |
-| `region` | 否 | 继承 `[credential].region` | 地域标识 |
+| `product_key` | 是 | — | 产品标识，如 `uhost` |
+| `project_id` | 是 | — | 项目 ID |
+| `region` | 是 | — | 地域标识 |
+| `resource_ids` | 条件必填 | — | 资源 ID 列表 |
+| `metrics` | 条件必填 | — | 指标名称列表 |
+| `all_metrics` | 否 | `false` | 是否导出所有支持指标 |
+
+> `resource_ids` / `metrics` 在 `all_metrics=false` 时必填。产品列表见 [CloudWatch 指标参考](https://docs.ucloud.cn/cloudwatch/metric/intro)。
 
 ### 批量查询优化
 
@@ -252,7 +254,8 @@ all_metrics  = true  # 自动获取 uhost 产品的所有支持指标
 
 ### 过期清理
 
-当某个时间序列超过 `interval_sec * stale_multiplier` 未更新时，自动停止暴露，避免 Prometheus 抓取到过期数据。
+当某个时间序列超过 `采集间隔 * stale_multiplier` 未更新时，自动停止暴露，避免 Prometheus 抓取到过期数据。
+采集间隔由指标的上报频率决定，不同频率组的指标拥有不同的过期阈值。
 
 ## 安全特性
 
@@ -290,7 +293,7 @@ spec:
   template:
     spec:
       containers:
-      - name: ucloud-exporter
+      - name: cloudwatch-exporter
         env:
         - name: UCLOUD_PUBLIC_KEY
           valueFrom:
@@ -322,7 +325,7 @@ spec:
 
 **组件职责：**
 
-- **Poller**: 后台定期轮询 CloudWatch 查询服务，获取瞬时值并写入 Store
+- **Poller**: 后台根据指标上报频率分组轮询 CloudWatch 查询服务，获取瞬时值并写入 Store
 - **Store**: 内存缓存，存储最新采集的样本数据，自动清理过期数据
 - **Collector**: 实现 `prometheus.Collector` 接口，从 Store 读取数据并转换为 Prometheus 指标
 - **Client**: 封装 UCloud SDK，提供批量查询和错误重试

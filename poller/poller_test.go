@@ -6,32 +6,32 @@ import (
 	"testing"
 	"time"
 
-	"ucloud-exporter/client"
-	"ucloud-exporter/config"
+	"cloudwatch-exporter/client"
+	"cloudwatch-exporter/config"
 )
 
 // mockClient 模拟客户端
 type mockClient struct {
-	queryInstantFunc       func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
-	getProductMetricsFunc  func(ctx context.Context, productKey, projectId string) ([]string, error)
+	queryInstantFunc      func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	getProductMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 }
 
 func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 	if m.queryInstantFunc != nil {
-		return m.queryInstantFunc(ctx, productKey, metricInfos)
+		return m.queryInstantFunc(ctx, productKey, projectId, region, metricInfos)
 	}
 	return &client.QueryInstantResponse{}, nil
 }
 
-func (m *mockClient) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]string, error) {
+func (m *mockClient) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
 	if m.getProductMetricsFunc != nil {
 		return m.getProductMetricsFunc(ctx, productKey, projectId)
 	}
-	return []string{}, nil
+	return []client.MetricDef{}, nil
 }
 
 // testPollOnce 测试辅助函数：执行 pollOnce 并处理工作队列
-func testPollOnce(t *testing.T, p *Poller, scrapeItem config.ScrapeItem) {
+func testPollOnce(t *testing.T, p *Poller, scrapeItem config.ScrapeItem, intervalSec int) {
 	t.Helper()
 
 	workChan := make(chan workItem, 10)
@@ -43,11 +43,12 @@ func testPollOnce(t *testing.T, p *Poller, scrapeItem config.ScrapeItem) {
 		for work := range workChan {
 			resp, err := p.client.QueryInstant(ctx, work.scrapeItem.ProductKey, work.projectId, work.region, work.metricInfos)
 			resultChan <- workResult{
-				scrapeItem: work.scrapeItem,
-				projectId:  work.projectId,
-				region:     work.region,
-				response:   resp,
-				err:        err,
+				scrapeItem:  work.scrapeItem,
+				projectId:   work.projectId,
+				region:      work.region,
+				response:    resp,
+				err:         err,
+				intervalSec: work.intervalSec,
 			}
 		}
 		close(resultChan)
@@ -60,14 +61,14 @@ func testPollOnce(t *testing.T, p *Poller, scrapeItem config.ScrapeItem) {
 			if result.err != nil {
 				continue
 			}
-			samples := p.convertToSamples(result.scrapeItem, result.projectId, result.region, result.response)
+			samples := p.convertToSamples(result.scrapeItem, result.projectId, result.region, result.intervalSec, result.response)
 			p.store.PutBatch(samples)
 		}
 		close(done)
 	}()
 
 	// 调用 pollOnce
-	p.pollOnce(ctx, scrapeItem, workChan)
+	p.pollOnce(ctx, scrapeItem, intervalSec, workChan)
 
 	// 等待处理完成
 	close(workChan)
@@ -94,30 +95,29 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 	}
 
 	mock := &mockClient{
-		queryInstantFunc: func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 			return mockResp, nil
 		},
 	}
 
 	st := NewStore()
 	scrapeItem := config.ScrapeItem{
-		ProductKey:      "cvm",
-		ResourceIds:     []string{"uhost-123"},
-		Metrics:         []string{"cpu_usage"},
-		PollIntervalSec: 60,
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-123"},
+		Metrics:     []string{"cpu_usage"},
+		ProjectId:   "org-test",
+		Region:      "cn-bj2",
 	}
 
 	p := &Poller{
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
-		globalProjectId: "org-test",
-		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
 		concurrency:     4,
 	}
 
-	testPollOnce(t, p, scrapeItem)
+	testPollOnce(t, p, scrapeItem, 60)
 
 	// 验证数据已存入 store
 	samples := st.GetAll()
@@ -134,31 +134,30 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 
 func TestPoller_PollOnce_ClientError(t *testing.T) {
 	mock := &mockClient{
-		queryInstantFunc: func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 			return nil, errors.New("network error")
 		},
 	}
 
 	st := NewStore()
 	scrapeItem := config.ScrapeItem{
-		ProductKey:      "cvm",
-		ResourceIds:     []string{"uhost-123"},
-		Metrics:         []string{"cpu_usage"},
-		PollIntervalSec: 60,
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-123"},
+		Metrics:     []string{"cpu_usage"},
+		ProjectId:   "org-test",
+		Region:      "cn-bj2",
 	}
 
 	p := &Poller{
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
-		globalProjectId: "org-test",
-		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
 		concurrency:     4,
 	}
 
 	// pollOnce 不返回 error，只记录日志，因此不会导致测试失败
-	testPollOnce(t, p, scrapeItem)
+	testPollOnce(t, p, scrapeItem, 60)
 
 	// 验证 store 仍为空
 	samples := st.GetAll()
@@ -194,30 +193,29 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 	}
 
 	mock := &mockClient{
-		queryInstantFunc: func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 			return mockResp, nil
 		},
 	}
 
 	st := NewStore()
 	scrapeItem := config.ScrapeItem{
-		ProductKey:      "cvm",
-		ResourceIds:     []string{"uhost-123"},
-		Metrics:         []string{"cpu_usage", "mem_usage"},
-		PollIntervalSec: 60,
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-123"},
+		Metrics:     []string{"cpu_usage", "mem_usage"},
+		ProjectId:   "org-test",
+		Region:      "cn-bj2",
 	}
 
 	p := &Poller{
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
-		globalProjectId: "org-test",
-		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
 		concurrency:     4,
 	}
 
-	testPollOnce(t, p, scrapeItem)
+	testPollOnce(t, p, scrapeItem, 60)
 
 	// 验证两个指标都存入
 	samples := st.GetAll()
@@ -262,14 +260,14 @@ func TestExpandMetricInfos_WithTags(t *testing.T) {
 	}
 
 	tag := req.TagList[0]
-	if tag.Key != "status" {
-		t.Errorf("expected tag key 'status', got %q", tag.Key)
+	if tag.TagKey != "status" {
+		t.Errorf("expected tag key 'status', got %q", tag.TagKey)
 	}
-	if len(tag.Values) != 2 {
-		t.Errorf("expected 2 tag values, got %d", len(tag.Values))
+	if len(tag.TagValues) != 2 {
+		t.Errorf("expected 2 tag values, got %d", len(tag.TagValues))
 	}
-	if tag.Values[0] != "Running" || tag.Values[1] != "Stopped" {
-		t.Errorf("expected values [Running Stopped], got %v", tag.Values)
+	if tag.TagValues[0] != "Running" || tag.TagValues[1] != "Stopped" {
+		t.Errorf("expected values [Running Stopped], got %v", tag.TagValues)
 	}
 }
 
@@ -300,7 +298,7 @@ func TestExpandMetricInfos_WithMultipleTags(t *testing.T) {
 		// 验证 tagList 中包含 status 和 env
 		foundKeys := make(map[string][]string)
 		for _, tag := range req.TagList {
-			foundKeys[tag.Key] = tag.Values
+			foundKeys[tag.TagKey] = tag.TagValues
 		}
 
 		if values, ok := foundKeys["status"]; !ok {
@@ -412,7 +410,7 @@ func TestStore_Prune(t *testing.T) {
 	}
 	store.Put(freshSample)
 
-	// 清理前应有 2 个样本
+	// 清理前应有 1 个未过期样本
 	if len(store.GetAll()) != 1 {
 		t.Fatalf("expected 1 non-stale sample before prune, got %d", len(store.GetAll()))
 	}
@@ -431,9 +429,13 @@ func TestStore_Prune(t *testing.T) {
 }
 
 func TestPoller_AllMetrics(t *testing.T) {
-	// 模拟 GetProductMetrics 返回所有指标
-	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]string, error) {
-		return []string{"cpu_usage", "mem_usage", "disk_usage"}, nil
+	// 模拟 GetProductMetrics 返回所有指标（含频率）
+	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		return []client.MetricDef{
+			{Metric: "cpu_usage", FrequencyMs: 60000},
+			{Metric: "mem_usage", FrequencyMs: 60000},
+			{Metric: "disk_usage", FrequencyMs: 60000},
+		}, nil
 	}
 
 	// 模拟 QueryInstant 返回
@@ -473,30 +475,33 @@ func TestPoller_AllMetrics(t *testing.T) {
 
 	mock := &mockClient{
 		getProductMetricsFunc: mockGetProductMetrics,
-		queryInstantFunc: func(ctx context.Context, productKey string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
 			return mockResp, nil
 		},
 	}
 
 	st := NewStore()
 	scrapeItem := config.ScrapeItem{
-		ProductKey:      "cvm",
-		ResourceIds:     []string{"uhost-123"},
-		AllMetrics:      true, // 启用 all_metrics
-		PollIntervalSec: 60,
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-123"},
+		AllMetrics:  true, // 启用 all_metrics
+		ProjectId:   "org-test",
+		Region:      "cn-bj2",
 	}
 
 	p := &Poller{
 		client:          mock,
 		store:           st,
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
-		globalProjectId: "org-test",
-		globalRegion:    "cn-bj2",
 		staleMultiplier: 3,
 		concurrency:     4,
 	}
 
-	testPollOnce(t, p, scrapeItem)
+	// 通过 pollOnce 直接测试（模拟频率分组后的轮询，intervalSec=60 对应 60000ms）
+	// 设置 resolved metrics
+	scrapeItem.Metrics = []string{"cpu_usage", "mem_usage", "disk_usage"}
+	scrapeItem.AllMetrics = false
+	testPollOnce(t, p, scrapeItem, 60)
 
 	// 验证获取了 3 个指标的数据
 	samples := st.GetAll()
@@ -515,5 +520,159 @@ func TestPoller_AllMetrics(t *testing.T) {
 		if !foundMetrics[metric] {
 			t.Errorf("expected metric %s not found", metric)
 		}
+	}
+}
+
+func TestResolveFrequencyGroups(t *testing.T) {
+	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		return []client.MetricDef{
+			{Metric: "cpu_usage", FrequencyMs: 60000},
+			{Metric: "mem_usage", FrequencyMs: 60000},
+			{Metric: "disk_usage", FrequencyMs: 300000},
+		}, nil
+	}
+
+	mock := &mockClient{
+		getProductMetricsFunc: mockGetProductMetrics,
+	}
+
+	p := &Poller{
+		client: mock,
+	}
+
+	item := config.ScrapeItem{
+		ProductKey: "cvm",
+		AllMetrics: true,
+		ProjectId:  "org-test",
+	}
+
+	groups := p.resolveFrequencyGroups(context.Background(), item)
+
+	// 应该有两个频率组：60s（60000ms）和 300s（300000ms）
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 frequency groups, got %d", len(groups))
+	}
+
+	// 验证分组
+	groupMap := make(map[int][]string)
+	for _, g := range groups {
+		groupMap[g.intervalSec] = g.metrics
+	}
+
+	if metrics, ok := groupMap[60]; !ok {
+		t.Error("expected 60s interval group")
+	} else if len(metrics) != 2 {
+		t.Errorf("expected 2 metrics in 60s group, got %d", len(metrics))
+	}
+
+	if metrics, ok := groupMap[300]; !ok {
+		t.Error("expected 300s interval group")
+	} else if len(metrics) != 1 {
+		t.Errorf("expected 1 metric in 300s group, got %d", len(metrics))
+	}
+}
+
+func TestResolveFrequencyGroups_ExplicitMetrics(t *testing.T) {
+	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		return []client.MetricDef{
+			{Metric: "cpu_usage", FrequencyMs: 60000},
+			{Metric: "mem_usage", FrequencyMs: 300000},
+			{Metric: "disk_usage", FrequencyMs: 10000},
+		}, nil
+	}
+
+	mock := &mockClient{
+		getProductMetricsFunc: mockGetProductMetrics,
+	}
+
+	p := &Poller{
+		client: mock,
+	}
+
+	item := config.ScrapeItem{
+		ProductKey: "cvm",
+		Metrics:    []string{"cpu_usage", "disk_usage"}, // 只指定两个
+		AllMetrics: false,
+		ProjectId:  "org-test",
+	}
+
+	groups := p.resolveFrequencyGroups(context.Background(), item)
+
+	// 应该只有两个频率组（mem_usage 被过滤掉了）
+	if len(groups) != 2 {
+		t.Fatalf("expected 2 frequency groups, got %d", len(groups))
+	}
+
+	groupMap := make(map[int][]string)
+	for _, g := range groups {
+		groupMap[g.intervalSec] = g.metrics
+	}
+
+	if metrics, ok := groupMap[60]; !ok {
+		t.Error("expected 60s interval group for cpu_usage")
+	} else if len(metrics) != 1 || metrics[0] != "cpu_usage" {
+		t.Errorf("unexpected metrics in 60s group: %v", metrics)
+	}
+
+	if metrics, ok := groupMap[10]; !ok {
+		t.Error("expected 10s interval group for disk_usage")
+	} else if len(metrics) != 1 || metrics[0] != "disk_usage" {
+		t.Errorf("unexpected metrics in 10s group: %v", metrics)
+	}
+}
+
+func TestFrequencyMsToInterval(t *testing.T) {
+	tests := []struct {
+		name     string
+		freqMs   int32
+		expected int
+	}{
+		{"60s", 60000, 60},
+		{"10s", 10000, 10},
+		{"300s", 300000, 300},
+		{"zero defaults to 60", 0, 60},
+		{"negative defaults to 60", -1, 60},
+		{"sub-second rounds to 1s", 500, 1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := frequencyMsToInterval(tt.freqMs)
+			if got != tt.expected {
+				t.Errorf("frequencyMsToInterval(%d) = %d, want %d", tt.freqMs, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestResolveFrequencyGroups_Fallback(t *testing.T) {
+	mock := &mockClient{
+		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+			return nil, errors.New("api error")
+		},
+	}
+
+	p := &Poller{
+		client: mock,
+	}
+
+	item := config.ScrapeItem{
+		ProductKey: "cvm",
+		Metrics:    []string{"cpu_usage", "mem_usage"},
+		AllMetrics: false,
+		ProjectId:  "org-test",
+	}
+
+	groups := p.resolveFrequencyGroups(context.Background(), item)
+
+	// API 失败时应降级到 60s 默认间隔
+	if len(groups) != 1 {
+		t.Fatalf("expected 1 fallback group, got %d", len(groups))
+	}
+	if groups[0].intervalSec != 60 {
+		t.Errorf("expected fallback interval 60s, got %d", groups[0].intervalSec)
+	}
+	if len(groups[0].metrics) != 2 {
+		t.Errorf("expected 2 fallback metrics, got %d", len(groups[0].metrics))
 	}
 }

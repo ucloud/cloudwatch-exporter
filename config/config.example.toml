@@ -10,20 +10,17 @@ concurrency    = 20                         # 后台轮询并发数（CloudWatch
 [credential]
 public_key     = "your-public-key-here"     # UCloud 公钥
 private_key    = "your-private-key-here"    # UCloud 私钥
-project_id     = "org-xxxxxx"               # 项目 ID（必填）
-region         = "cn-bj2"                   # 地域（必填）
 
 [poller]
-interval_sec     = 60   # 默认轮询间隔（秒）
-stale_multiplier = 3    # 过期倍数
+stale_multiplier = 3    # 过期倍数（超过 采集间隔 * multiplier 未更新则停止暴露）
 
 # 采集配置
 [[scrape]]
 product_key  = "uhost"                      # 产品标识
 resource_ids = ["uhost-xxx"]                # 资源 ID 列表
 metrics      = ["uhost_cpu_used"]           # 指标名称列表
+project_id   = "org-xxxxxx"                 # 项目 ID（可选）
+region       = "cn-bj2"                     # 地域（可选）
 # all_metrics  = false                      # 是否导出该产品的所有指标（默认 false）
 # tags = { status = ["Running"] }           # 上游查询标签过滤，key=标签名, values=标签值列表（可选）
-# project_id = "org-xxx"                    # 项目 ID（可选，默认使用全局配置）
-# region     = "cn-bj2"                     # 地域（可选，默认使用全局配置）
-# poll_interval_sec = 60                    # 轮询间隔（可选，默认继承 [poller].interval_sec）
+# 轮询间隔由 GetProductMetrics API 返回的指标上报频率（FrequencyMs）自动决定

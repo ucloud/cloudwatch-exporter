@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"ucloud-exporter/poller"
+	"cloudwatch-exporter/poller"
 
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"

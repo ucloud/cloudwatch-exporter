@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"ucloud-exporter/poller"
+	"cloudwatch-exporter/poller"
 )
 
 // Store 定义存储接口

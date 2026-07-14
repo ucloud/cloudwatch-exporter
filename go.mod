@@ -1,4 +1,4 @@
-module ucloud-exporter
+module cloudwatch-exporter
 
 go 1.25.0
 

@@ -13,10 +13,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"ucloud-exporter/client"
-	"ucloud-exporter/collector"
-	"ucloud-exporter/config"
-	"ucloud-exporter/poller"
+	"cloudwatch-exporter/client"
+	"cloudwatch-exporter/collector"
+	"cloudwatch-exporter/config"
+	"cloudwatch-exporter/poller"
 )
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 
 	// 创建存储和轮询器
 	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Credential.ProjectId, cfg.Credential.Region, cfg.Poller.StaleMultiplier, cfg.CloudWatch.Concurrency)
+	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.CloudWatch.Concurrency)
 
 	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())
