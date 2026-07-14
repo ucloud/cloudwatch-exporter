@@ -309,6 +309,89 @@ metrics = ["cpu"]
 	}
 }
 
+func TestLoad_Tags(t *testing.T) {
+	content := `
+[cloudwatch]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+project_id = "org-test"
+region = "cn-bj2"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu_usage"]
+tags = { status = ["Running", "Stopped"], env = ["prod"] }
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if len(cfg.Scrape) != 1 {
+		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
+	}
+
+	tags := cfg.Scrape[0].Tags
+	if len(tags) != 2 {
+		t.Fatalf("expected 2 tag keys, got %d", len(tags))
+	}
+
+	if values, ok := tags["status"]; !ok {
+		t.Error("expected 'status' tag key")
+	} else {
+		if len(values) != 2 || values[0] != "Running" || values[1] != "Stopped" {
+			t.Errorf("expected status values [Running Stopped], got %v", values)
+		}
+	}
+
+	if values, ok := tags["env"]; !ok {
+		t.Error("expected 'env' tag key")
+	} else {
+		if len(values) != 1 || values[0] != "prod" {
+			t.Errorf("expected env values [prod], got %v", values)
+		}
+	}
+}
+
+func TestLoad_Tags_Empty(t *testing.T) {
+	// 验证不配置 tags 时为空 map
+	content := `
+[cloudwatch]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+project_id = "org-test"
+region = "cn-bj2"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu_usage"]
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if cfg.Scrape[0].Tags != nil {
+		t.Errorf("expected nil tags when not configured, got %v", cfg.Scrape[0].Tags)
+	}
+}
+
 func TestLoad_FileNotFound(t *testing.T) {
 	_, err := Load("/nonexistent/config.toml")
 	if err == nil {

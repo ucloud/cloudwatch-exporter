@@ -238,6 +238,85 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 	}
 }
 
+func TestExpandMetricInfos_WithTags(t *testing.T) {
+	scrapeItem := config.ScrapeItem{
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-1"},
+		Metrics:     []string{"cpu_usage"},
+		Tags: map[string][]string{
+			"status": {"Running", "Stopped"},
+		},
+	}
+
+	reqs := expandMetricInfos(scrapeItem)
+
+	// 1 个资源 × 1 个指标 = 1 个请求项
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 metric request, got %d", len(reqs))
+	}
+
+	// 验证 TagList 正确转换
+	req := reqs[0]
+	if len(req.TagList) != 1 {
+		t.Fatalf("expected 1 tag in TagList, got %d", len(req.TagList))
+	}
+
+	tag := req.TagList[0]
+	if tag.Key != "status" {
+		t.Errorf("expected tag key 'status', got %q", tag.Key)
+	}
+	if len(tag.Values) != 2 {
+		t.Errorf("expected 2 tag values, got %d", len(tag.Values))
+	}
+	if tag.Values[0] != "Running" || tag.Values[1] != "Stopped" {
+		t.Errorf("expected values [Running Stopped], got %v", tag.Values)
+	}
+}
+
+func TestExpandMetricInfos_WithMultipleTags(t *testing.T) {
+	scrapeItem := config.ScrapeItem{
+		ProductKey:  "cvm",
+		ResourceIds: []string{"uhost-1", "uhost-2"},
+		Metrics:     []string{"cpu_usage"},
+		Tags: map[string][]string{
+			"status": {"Running"},
+			"env":    {"prod", "staging"},
+		},
+	}
+
+	reqs := expandMetricInfos(scrapeItem)
+
+	// 2 个资源 × 1 个指标 = 2 个请求项
+	if len(reqs) != 2 {
+		t.Fatalf("expected 2 metric requests, got %d", len(reqs))
+	}
+
+	// 每个请求都应包含相同的 TagList（两个 tag key）
+	for i, req := range reqs {
+		if len(req.TagList) != 2 {
+			t.Errorf("req[%d]: expected 2 tags in TagList, got %d", i, len(req.TagList))
+		}
+
+		// 验证 tagList 中包含 status 和 env
+		foundKeys := make(map[string][]string)
+		for _, tag := range req.TagList {
+			foundKeys[tag.Key] = tag.Values
+		}
+
+		if values, ok := foundKeys["status"]; !ok {
+			t.Errorf("req[%d]: expected 'status' tag", i)
+		} else if len(values) != 1 || values[0] != "Running" {
+			t.Errorf("req[%d]: expected status values [Running], got %v", i, values)
+		}
+
+		if values, ok := foundKeys["env"]; !ok {
+			t.Errorf("req[%d]: expected 'env' tag", i)
+		} else if len(values) != 2 {
+			t.Errorf("req[%d]: expected 2 env values, got %d", i, len(values))
+		}
+	}
+}
+
 func TestExpandMetricInfos(t *testing.T) {
 	scrapeItem := config.ScrapeItem{
 		ProductKey:  "cvm",
