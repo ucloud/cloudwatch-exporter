@@ -165,7 +165,7 @@ go test ./...
 ### 构建
 
 ```bash
-go build -o ucloud-exporter .
+make build
 ```
 
 ## 配置说明

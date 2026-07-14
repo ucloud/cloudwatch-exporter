@@ -1,8 +1,12 @@
-# Binary
-ucloud-exporter
+# Binary（仅锚定仓库根，避免误伤 deploy/ucloud-exporter/ 目录）
+/ucloud-exporter
+/bin/
 
 # Config
 config.toml
+
+# 部署密钥
+deploy/
 
 # Go
 *.out
@@ -15,3 +19,4 @@ go.work.sum
 .idea/
 *.swp
 *.swo
+
