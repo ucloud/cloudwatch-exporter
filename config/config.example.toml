@@ -2,14 +2,22 @@
 listen         = ":9105"       # Exporter HTTP 监听地址
 metrics_path   = "/metrics"    # Prometheus 拉取路径
 
-[cloudwatch]
-endpoint       = "https://api.ucloud.cn"   # CloudWatch API 网关地址
+[data_source]
+endpoint       = "https://api.ucloud.cn"   # DataSource API 网关地址
 timeout_ms     = 8000                       # 单次请求超时
 concurrency    = 20                         # 后台轮询并发数（CloudWatch QueryInstant 接口最大支持 20 并发）
 
 [credential]
 public_key     = "your-public-key-here"     # UCloud 公钥
 private_key    = "your-private-key-here"    # UCloud 私钥
+
+[log]
+level         = "info"           # 日志级别: debug, info, warn, error
+file          = "stdout"         # 日志文件路径，"stdout" 或留空则输出到标准输出
+max_size      = 10               # 单个日志文件最大大小（MB）
+max_backups   = 7                # 保留的旧日志文件最大数量
+max_age       = 7                # 保留的旧日志文件最大天数
+compress      = false            # 是否压缩旧日志文件
 
 [poller]
 stale_multiplier = 3    # 过期倍数（超过 采集间隔 * multiplier 未更新则停止暴露）

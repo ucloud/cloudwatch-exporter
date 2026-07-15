@@ -2,9 +2,11 @@ package poller
 
 import (
 	"context"
-	"log"
+	"sort"
 	"sync"
 	"time"
+
+	"go.uber.org/zap"
 
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/config"
@@ -14,6 +16,7 @@ import (
 type Client interface {
 	QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
 	GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 }
 
 // frequencyGroup 按上报频率分组的指标集合
@@ -48,18 +51,20 @@ type Poller struct {
 	scrapeItems     []config.ScrapeItem
 	staleMultiplier int
 	concurrency     int
+	log             *zap.SugaredLogger
 	wg              sync.WaitGroup
 	stopCh          chan struct{}
 }
 
 // NewPoller 创建轮询器
-func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency int) *Poller {
+func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency int, log *zap.SugaredLogger) *Poller {
 	return &Poller{
 		client:          cli,
 		store:           store,
 		scrapeItems:     scrapeItems,
 		staleMultiplier: staleMultiplier,
 		concurrency:     concurrency,
+		log:             log,
 		stopCh:          make(chan struct{}),
 	}
 }
@@ -70,7 +75,7 @@ func (p *Poller) Start(ctx context.Context) {
 	workChan := make(chan workItem, 100)
 	resultChan := make(chan workResult, 100)
 
-	log.Printf("[INFO] poller started with %d workers", p.concurrency)
+	p.log.Debugf(" poller started with %d workers", p.concurrency)
 
 	// 启动消费者 workers（根据 concurrency 配置）
 	for i := 0; i < p.concurrency; i++ {
@@ -117,14 +122,21 @@ func (p *Poller) Start(ctx context.Context) {
 
 // resolveFrequencyGroups 获取指标上报频率并分组
 func (p *Poller) resolveFrequencyGroups(ctx context.Context, item config.ScrapeItem) []frequencyGroup {
-	// 调用 GetProductMetrics 获取指标列表及上报频率
+	// 1. 调用 GetProductMetrics 获取普通指标列表
 	metricDefs, err := p.client.GetProductMetrics(ctx, item.ProductKey, item.ProjectId)
 	if err != nil {
-		log.Printf("[ERROR] fetch metrics for %s failed: %v, fallback to 60s default", item.ProductKey, err)
+		p.log.Errorf(" fetch metrics for %s failed: %v, fallback to 60s default", item.ProductKey, err)
 		return p.fallbackFrequencyGroups(item)
 	}
+	// 2. 获取高精度指标并合并
+	highPrecisionDefs, err := p.client.GetProductHighPrecisionMetrics(ctx, item.ProductKey, item.ProjectId)
+	if err != nil {
+		p.log.Errorf(" fetch high precision metrics for %s failed: %v, using regular metrics only", item.ProductKey, err)
+	} else {
+		metricDefs = mergeMetricDefs(metricDefs, highPrecisionDefs)
+	}
 
-	// 如果非 all_metrics 模式，只保留用户指定的指标
+	// 3. 如果非 all_metrics 模式，只保留用户指定的指标
 	if !item.AllMetrics {
 		want := make(map[string]struct{}, len(item.Metrics))
 		for _, m := range item.Metrics {
@@ -140,11 +152,11 @@ func (p *Poller) resolveFrequencyGroups(ctx context.Context, item config.ScrapeI
 	}
 
 	if len(metricDefs) == 0 {
-		log.Printf("[WARN] no metrics resolved for %s", item.ProductKey)
+		p.log.Warnf(" no metrics resolved for %s", item.ProductKey)
 		return nil
 	}
 
-	// 按 FrequencyMs 分组
+	// 4. 按 FrequencyMs 分组
 	groupMap := make(map[int32][]string)
 	for _, def := range metricDefs {
 		groupMap[def.FrequencyMs] = append(groupMap[def.FrequencyMs], def.Metric)
@@ -157,11 +169,25 @@ func (p *Poller) resolveFrequencyGroups(ctx context.Context, item config.ScrapeI
 			intervalSec: intervalSec,
 			metrics:     metrics,
 		})
-		log.Printf("[INFO] %s frequency group: interval=%ds, frequency_ms=%d, metrics=%d",
-			item.ProductKey, intervalSec, freqMs, len(metrics))
 	}
 
 	return groups
+}
+
+// mergeMetricDefs 合并普通指标和高精度指标，高精度指标同名时以已存在的为准（普通指标优先）
+func mergeMetricDefs(regular, highPrecision []client.MetricDef) []client.MetricDef {
+	seen := make(map[string]struct{}, len(regular)+len(highPrecision))
+	merged := make([]client.MetricDef, 0, len(regular)+len(highPrecision))
+	for _, def := range regular {
+		seen[def.Metric] = struct{}{}
+		merged = append(merged, def)
+	}
+	for _, def := range highPrecision {
+		if _, exists := seen[def.Metric]; !exists {
+			merged = append(merged, def)
+		}
+	}
+	return merged
 }
 
 // fallbackFrequencyGroups API 调用失败时的降级方案：使用配置中的 metrics，默认 60s 间隔
@@ -197,17 +223,18 @@ func (p *Poller) pollLoop(ctx context.Context, item config.ScrapeItem, group fre
 	ticker := time.NewTicker(time.Duration(group.intervalSec) * time.Second)
 	defer ticker.Stop()
 
-	// 使用分组内的指标列表
-	item.Metrics = group.metrics
-	item.AllMetrics = false
+	// 构建本组的 scrapeItem（使用分组内的指标列表，不修改原始参数）
+	groupItem := item
+	groupItem.Metrics = group.metrics
+	groupItem.AllMetrics = false
 
 	// 启动后立即执行第一次
-	p.pollOnce(ctx, item, group.intervalSec, workChan)
+	p.pollOnce(ctx, groupItem, group.intervalSec, workChan)
 
 	for {
 		select {
 		case <-ticker.C:
-			p.pollOnce(ctx, item, group.intervalSec, workChan)
+			p.pollOnce(ctx, groupItem, group.intervalSec, workChan)
 		case <-p.stopCh:
 			return
 		case <-ctx.Done():
@@ -253,22 +280,22 @@ func (p *Poller) pollOnce(ctx context.Context, item config.ScrapeItem, intervalS
 		}
 	}
 
-	log.Printf("[INFO] dispatched %s: %d series in %d batches (interval=%ds)", item.ProductKey, totalMetricInfos, batchCount, intervalSec)
+	p.log.Debugf(" dispatched %s: %d series in %d batches (interval=%ds)", item.ProductKey, totalMetricInfos, batchCount, intervalSec)
 }
 
 // worker 消费者：从队列中获取工作项并调用 QueryInstant
 func (p *Poller) worker(ctx context.Context, id int, workChan <-chan workItem, resultChan chan<- workResult) {
 	defer p.wg.Done()
-	log.Printf("[INFO] worker %d started", id)
+	p.log.Debugf(" worker %d started", id)
 
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[INFO] worker %d stopped", id)
+			p.log.Infof(" worker %d stopped", id)
 			return
 		case work, ok := <-workChan:
 			if !ok {
-				log.Printf("[INFO] worker %d: work channel closed", id)
+				p.log.Infof(" worker %d: work channel closed", id)
 				return
 			}
 
@@ -297,21 +324,21 @@ func (p *Poller) worker(ctx context.Context, id int, workChan <-chan workItem, r
 // resultCollector 结果收集器：处理查询结果并存储
 func (p *Poller) resultCollector(ctx context.Context, resultChan <-chan workResult) {
 	defer p.wg.Done()
-	log.Printf("[INFO] result collector started")
+	p.log.Infof(" result collector started")
 
 	for {
 		select {
 		case <-ctx.Done():
-			log.Printf("[INFO] result collector stopped")
+			p.log.Infof(" result collector stopped")
 			return
 		case result, ok := <-resultChan:
 			if !ok {
-				log.Printf("[INFO] result collector: result channel closed")
+				p.log.Infof(" result collector: result channel closed")
 				return
 			}
 
 			if result.err != nil {
-				log.Printf("[ERROR] poll %s failed: %v", result.scrapeItem.ProductKey, result.err)
+				p.log.Errorf(" poll %s failed: %v", result.scrapeItem.ProductKey, result.err)
 				continue
 			}
 
@@ -321,9 +348,9 @@ func (p *Poller) resultCollector(ctx context.Context, resultChan <-chan workResu
 
 			// 只记录有数据的批次或异常情况
 			if len(samples) > 0 {
-				log.Printf("[INFO] collected batch for %s: %d metrics, %d samples", result.scrapeItem.ProductKey, len(result.response.Data.List), len(samples))
+				p.log.Debugf(" collected batch for %s: %d metrics, %d samples", result.scrapeItem.ProductKey, len(result.response.Data.List), len(samples))
 			} else if len(result.response.Data.List) > 0 {
-				log.Printf("[WARN] collected batch for %s: %d metrics returned no data points", result.scrapeItem.ProductKey, len(result.response.Data.List))
+				p.log.Warnf(" collected batch for %s: %d metrics returned no data points", result.scrapeItem.ProductKey, len(result.response.Data.List))
 			}
 		}
 	}
@@ -336,6 +363,10 @@ func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region stri
 
 	var samples []Sample
 	for _, metricInfo := range resp.Data.List {
+		if metricInfo.ErrCode != 0 {
+			p.log.Warnf(" metric %s query error: code=%d, msg=%s", metricInfo.Metric, metricInfo.ErrCode, metricInfo.ErrMsg)
+			continue
+		}
 		for _, result := range metricInfo.Results {
 			for _, point := range result.Values {
 				samples = append(samples, Sample{
@@ -356,21 +387,25 @@ func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region stri
 	return samples
 }
 
-// expandMetricInfos 将 ScrapeItem 展开为 MetricReqInfo 列表（resource × metric × tags 笛卡尔积）
+// expandMetricInfos 将 ScrapeItem 展开为 MetricReqInfo 列表（resource × metric 笛卡尔积）
 func expandMetricInfos(item config.ScrapeItem) []client.MetricReqInfo {
 	var infos []client.MetricReqInfo
 
-	// 转换 tags map[string][]string -> []MetricReqTag
+	// 转换 tags map[string][]string -> []MetricReqTag（排序 key 确保顺序确定）
+	tagKeys := make([]string, 0, len(item.Tags))
+	for k := range item.Tags {
+		tagKeys = append(tagKeys, k)
+	}
+	sort.Strings(tagKeys)
 	var tagList []client.MetricReqTag
-	for key, values := range item.Tags {
+	for _, key := range tagKeys {
 		tagList = append(tagList, client.MetricReqTag{
 			TagKey:    key,
-			TagValues: values,
+			TagValues: item.Tags[key],
 		})
 	}
 
 	// 确定 TagOperation：多 tag 时默认 "and"
-	// 注意：TagOperation="or" 仅在 tag 数 ≤ 3 时允许（API 错误码 219224）,当前统一用 "and"
 	tagOperation := ""
 	if len(tagList) > 1 {
 		tagOperation = "and"
@@ -384,7 +419,6 @@ func expandMetricInfos(item config.ScrapeItem) []client.MetricReqInfo {
 				ResourceId:   resourceId,
 				TagList:      tagList,
 				TagOperation: tagOperation,
-				// 不填 Tags 字段：服务端会自动将 TagList 折叠进 Tags
 			})
 		}
 	}

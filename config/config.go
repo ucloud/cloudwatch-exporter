@@ -9,11 +9,21 @@ import (
 )
 
 type Config struct {
-	Server      ServerConfig      `toml:"server"`
-	CloudWatch  CloudWatchConfig  `toml:"cloudwatch"`
-	Poller      PollerConfig      `toml:"poller"`
-	Credential  CredentialConfig  `toml:"credential"`
-	Scrape      []ScrapeItem      `toml:"scrape"`
+	Server     ServerConfig     `toml:"server"`
+	DataSource DataSourceConfig `toml:"data_source"`
+	Poller     PollerConfig     `toml:"poller"`
+	Credential CredentialConfig `toml:"credential"`
+	Log        *LogOptions      `toml:"log"`
+	Scrape     []ScrapeItem     `toml:"scrape"`
+}
+
+type LogOptions struct {
+	Level      string `toml:"level"`
+	File       string `toml:"file"`
+	MaxSize    int    `toml:"max_size"`
+	MaxBackups int    `toml:"max_backups"`
+	MaxAge     int    `toml:"max_age"`
+	Compress   bool   `toml:"compress"`
 }
 
 type ServerConfig struct {
@@ -21,7 +31,7 @@ type ServerConfig struct {
 	MetricsPath string `toml:"metrics_path"`
 }
 
-type CloudWatchConfig struct {
+type DataSourceConfig struct {
 	Endpoint    string `toml:"endpoint"`
 	TimeoutMs   int    `toml:"timeout_ms"`
 	Concurrency int    `toml:"concurrency"`
@@ -85,18 +95,33 @@ func Load(path string) (*Config, error) {
 	if cfg.Server.MetricsPath == "" {
 		cfg.Server.MetricsPath = "/metrics"
 	}
-	if cfg.CloudWatch.TimeoutMs == 0 {
-		cfg.CloudWatch.TimeoutMs = 8000
+	if cfg.DataSource.TimeoutMs == 0 {
+		cfg.DataSource.TimeoutMs = 8000
 	}
-	if cfg.CloudWatch.Concurrency == 0 {
-		cfg.CloudWatch.Concurrency = 20
+	if cfg.DataSource.Concurrency == 0 {
+		cfg.DataSource.Concurrency = 20
 	}
 	// 限制 concurrency 最大值为 20（CloudWatch API 限制）
-	if cfg.CloudWatch.Concurrency > 20 {
-		cfg.CloudWatch.Concurrency = 20
+	if cfg.DataSource.Concurrency > 20 {
+		cfg.DataSource.Concurrency = 20
 	}
 	if cfg.Poller.StaleMultiplier == 0 {
 		cfg.Poller.StaleMultiplier = 3
+	}
+	if cfg.Log == nil {
+		cfg.Log = &LogOptions{}
+	}
+	if cfg.Log.Level == "" {
+		cfg.Log.Level = "info"
+	}
+	if cfg.Log.MaxSize == 0 {
+		cfg.Log.MaxSize = 10
+	}
+	if cfg.Log.MaxBackups == 0 {
+		cfg.Log.MaxBackups = 7
+	}
+	if cfg.Log.MaxAge == 0 {
+		cfg.Log.MaxAge = 7
 	}
 
 	// 环境变量覆盖凭证
@@ -117,8 +142,8 @@ func Load(path string) (*Config, error) {
 
 // Validate 校验配置完整性，失败时 fail-fast
 func (c *Config) Validate() error {
-	if c.CloudWatch.Endpoint == "" {
-		return fmt.Errorf("cloudwatch.endpoint is required")
+	if c.DataSource.Endpoint == "" {
+		return fmt.Errorf("data_source.endpoint is required")
 	}
 	if c.Credential.PublicKey == "" {
 		return fmt.Errorf("credential.public_key is required")

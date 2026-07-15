@@ -27,7 +27,7 @@ cp config/config.example.toml config/config.toml
 listen         = ":9105"       # Exporter 监听地址
 metrics_path   = "/metrics"    # Prometheus 抓取路径
 
-[cloudwatch]
+[data_source]
 endpoint       = "https://api.ucloud.cn"   # CloudWatch API 网关地址
 timeout_ms     = 8000                       # 单次请求超时（毫秒）
 concurrency    = 20                         # 后台轮询并发数（CloudWatch QueryInstant 接口最大支持 20 并发）
@@ -61,17 +61,17 @@ export UCLOUD_PRIVATE_KEY="your_private_key"
 或直接在启动命令中指定：
 
 ```bash
-UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwatch-exporter -p 9105 -config config/config.toml
+UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwatch-exporter -p 9105 -c config/config.toml
 ```
 
 ### 3. 启动
 
 ```bash
-./cloudwatch-exporter -config config/config.toml
+./cloudwatch-exporter -c config/config.toml
 ```
 
 可选参数：
-- `-config`: 配置文件路径（默认 `config.toml`）
+- `-c`: 配置文件路径（默认 `config.toml`）
 - `-p`: 监听端口，覆盖配置文件中的端口设置（如 `-p 9106`）
 
 示例：
@@ -81,12 +81,12 @@ UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwat
 ./cloudwatch-exporter
 
 # 指定配置文件和端口
-./cloudwatch-exporter -config config/config.toml -p 9106
+./cloudwatch-exporter -c config/config.toml -p 9106
 
 # 通过环境变量传入凭证
 export UCLOUD_PUBLIC_KEY="your_public_key"
 export UCLOUD_PRIVATE_KEY="your_private_key"
-./cloudwatch-exporter -config config/config.toml
+./cloudwatch-exporter -c config/config.toml
 ```
 
 启动日志示例（凭证已自动遮蔽）：
@@ -175,7 +175,7 @@ make build
 | `listen` | 否 | `:9105` | Exporter HTTP 监听地址 |
 | `metrics_path` | 否 | `/metrics` | Prometheus 抓取路径 |
 
-### API 配置 ([cloudwatch])
+### API 配置 ([data_source])
 
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|

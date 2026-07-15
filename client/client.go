@@ -8,8 +8,9 @@ import (
 	sdkhttp "github.com/ucloud/ucloud-sdk-go/private/protocol/http"
 	"github.com/ucloud/ucloud-sdk-go/ucloud"
 	"github.com/ucloud/ucloud-sdk-go/ucloud/auth"
-	"github.com/ucloud/ucloud-sdk-go/ucloud/log"
+	sdklog "github.com/ucloud/ucloud-sdk-go/ucloud/log"
 	"github.com/ucloud/ucloud-sdk-go/ucloud/request"
+	"go.uber.org/zap"
 )
 
 // Client 封装 UCloud SDK 的通用网关调用
@@ -19,13 +20,15 @@ type Client struct {
 	cred     *auth.Credential
 	endpoint string
 	timeout  time.Duration
+	log      *zap.SugaredLogger
 }
 
 // NewClient 构建客户端
-func NewClient(endpoint, publicKey, privateKey string, timeoutMs int) (*Client, error) {
+func NewClient(endpoint, publicKey, privateKey string, timeoutMs int, log *zap.SugaredLogger) (*Client, error) {
 	cfg := ucloud.NewConfig()
 	cfg.BaseUrl = endpoint
-	cfg.LogLevel = log.WarnLevel
+	cfg.Timeout = time.Duration(timeoutMs) * time.Millisecond
+	cfg.LogLevel = sdklog.WarnLevel
 
 	cred := auth.NewCredential()
 	cred.PublicKey = publicKey
@@ -45,40 +48,38 @@ func NewClient(endpoint, publicKey, privateKey string, timeoutMs int) (*Client, 
 		cred:     &cred,
 		endpoint: endpoint,
 		timeout:  time.Duration(timeoutMs) * time.Millisecond,
+		log:      log,
 	}, nil
 }
 
 // QueryInstant 查询瞬时值（单批，poller 层已做分批）
 func (c *Client) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
-	return c.queryInstantBatch(ctx, productKey, projectId, region, metricInfos)
+	return c.queryInstantBatch(productKey, projectId, region, metricInfos)
 }
 
 // queryInstantBatch 单批请求
-func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
+func (c *Client) queryInstantBatch(productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
 	req := &QueryInstantRequest{
 		ProductKey:  productKey,
 		MetricInfos: metricInfos,
 		ProjectId:   projectId,
 		Region:      region,
 	}
-	req.SetAction("QueryMetricDataSetInstant")
+	req.SetAction("QueryLatestMetricData")
 	// 使用 JSON 编码，保证 TagList 等嵌套结构正确序列化
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-
 	// 用 SDK 的 InvokeAction 通用调用（自动签名）
 	respBody := &QueryInstantResponse{}
-	err := c.client.InvokeAction("QueryMetricDataSetInstant", req, respBody)
+	err := c.client.InvokeAction("QueryLatestMetricData", req, respBody)
 	if err != nil {
-		log.Errorf("[ERROR] QueryInstant request failed: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v, err=%v",
+		c.log.Errorf("[ERROR] QueryInstant request failed: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v, err=%v",
 			req.ProductKey, req.ProjectId, req.Region, req.MetricInfos, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
-		log.Errorf("[ERROR] QueryInstant response error: ProductKey=%s, ProjectId=%s, Region=%s, RetCode=%d, Message=%s",
+		c.log.Errorf("[ERROR] QueryInstant response error: ProductKey=%s, ProjectId=%s, Region=%s, RetCode=%d, Message=%s",
 			req.ProductKey, req.ProjectId, req.Region, respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
@@ -86,35 +87,62 @@ func (c *Client) queryInstantBatch(ctx context.Context, productKey, projectId, r
 	return respBody, nil
 }
 
-// GetProductMetrics 获取产品支持的所有指标列表（含上报频率）
+// GetProductMetrics 获取产品支持的普通指标列表（含上报频率）
 func (c *Client) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]MetricDef, error) {
 	req := &GetProductMetricsRequest{
 		ProductKey: productKey,
 		ProjectId:  projectId,
 	}
 	req.SetAction("GetProductMetrics")
-
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
 	respBody := &GetProductMetricsResponse{}
 	err := c.client.InvokeAction("GetProductMetrics", req, respBody)
 	if err != nil {
-		log.Errorf("[ERROR] GetProductMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
+		c.log.Errorf("[ERROR] GetProductMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
 			req.ProductKey, req.ProjectId, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
-		log.Errorf("[ERROR] GetProductMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
+		c.log.Errorf("[ERROR] GetProductMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
 			req.ProductKey, req.ProjectId, respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
 
-	// 从 List 中提取指标名称和上报频率，过滤已删除的指标，去重（同名取首次出现的频率）
+	return extractMetricDefs(respBody.Data.List), nil
+}
+
+// GetProductHighPrecisionMetrics 获取产品高精度指标列表
+func (c *Client) GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]MetricDef, error) {
+	req := &GetProductHighPrecisionMetricsRequest{
+		ProductKey: productKey,
+		ProjectId:  projectId,
+	}
+	req.SetAction("GetProductHighPrecisionMetrics")
+	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
+
+	respBody := &GetProductHighPrecisionMetricsResponse{}
+	err := c.client.InvokeAction("GetProductHighPrecisionMetrics", req, respBody)
+	if err != nil {
+		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
+			req.ProductKey, req.ProjectId, err)
+		return nil, fmt.Errorf("invoke action: %w", err)
+	}
+
+	if respBody.RetCode != 0 {
+		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
+			req.ProductKey, req.ProjectId, respBody.RetCode, respBody.Message)
+		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
+	}
+	return extractMetricDefs(respBody.Data.List), nil
+}
+
+// extractMetricDefs 从 MetricListItem 列表中提取指标定义，过滤已删除的指标并去重
+func extractMetricDefs(items []MetricListItem) []MetricDef {
 	seen := make(map[string]struct{})
-	metrics := make([]MetricDef, 0, len(respBody.Data.List))
-	for _, item := range respBody.Data.List {
+	metrics := make([]MetricDef, 0, len(items))
+	for _, item := range items {
 		if item.Metric != "" && item.DeletedAt == 0 {
 			if _, exists := seen[item.Metric]; exists {
 				continue
@@ -126,6 +154,5 @@ func (c *Client) GetProductMetrics(ctx context.Context, productKey, projectId st
 			})
 		}
 	}
-
-	return metrics, nil
+	return metrics
 }

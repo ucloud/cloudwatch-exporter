@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 func TestNewClient(t *testing.T) {
@@ -15,6 +17,7 @@ func TestNewClient(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
+		zap.NewNop().Sugar(),
 	)
 
 	if err != nil {
@@ -67,6 +70,7 @@ func TestQueryInstant_Success(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
+		zap.NewNop().Sugar(),
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -113,6 +117,7 @@ func TestQueryInstant_HTTPError(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
+		zap.NewNop().Sugar(),
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
@@ -138,6 +143,7 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 		"test_public",
 		"test_private",
 		5000,
+		zap.NewNop().Sugar(),
 	)
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)

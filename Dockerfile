@@ -43,4 +43,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD wget --quiet --tries=1 --spider http://localhost:9105/metrics || exit 1
 
 ENTRYPOINT ["/app/cloudwatch-exporter"]
-CMD ["--config=/etc/cloudwatch-exporter/config.toml"]
+CMD ["-c=/etc/cloudwatch-exporter/config.toml"]

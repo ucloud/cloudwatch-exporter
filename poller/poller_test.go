@@ -6,14 +6,17 @@ import (
 	"testing"
 	"time"
 
+	"go.uber.org/zap"
+
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/config"
 )
 
 // mockClient 模拟客户端
 type mockClient struct {
-	queryInstantFunc      func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
-	getProductMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	queryInstantFunc                  func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	getProductMetricsFunc             func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	getProductHighPrecisionMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 }
 
 func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
@@ -26,6 +29,13 @@ func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, re
 func (m *mockClient) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
 	if m.getProductMetricsFunc != nil {
 		return m.getProductMetricsFunc(ctx, productKey, projectId)
+	}
+	return []client.MetricDef{}, nil
+}
+
+func (m *mockClient) GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+	if m.getProductHighPrecisionMetricsFunc != nil {
+		return m.getProductHighPrecisionMetricsFunc(ctx, productKey, projectId)
 	}
 	return []client.MetricDef{}, nil
 }
@@ -115,7 +125,8 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-	}
+			log:             zap.NewNop().Sugar(),
+		}
 
 	testPollOnce(t, p, scrapeItem, 60)
 
@@ -154,7 +165,8 @@ func TestPoller_PollOnce_ClientError(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-	}
+			log:             zap.NewNop().Sugar(),
+		}
 
 	// pollOnce 不返回 error，只记录日志，因此不会导致测试失败
 	testPollOnce(t, p, scrapeItem, 60)
@@ -213,7 +225,8 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-	}
+			log:             zap.NewNop().Sugar(),
+		}
 
 	testPollOnce(t, p, scrapeItem, 60)
 
@@ -410,9 +423,9 @@ func TestStore_Prune(t *testing.T) {
 	}
 	store.Put(freshSample)
 
-	// 清理前应有 1 个未过期样本
-	if len(store.GetAll()) != 1 {
-		t.Fatalf("expected 1 non-stale sample before prune, got %d", len(store.GetAll()))
+	// 清理前应有 2 个样本（GetAll 不做过滤，Prune 负责清理）
+	if len(store.GetAll()) != 2 {
+		t.Fatalf("expected 2 samples before prune, got %d", len(store.GetAll()))
 	}
 
 	// 清理
@@ -495,7 +508,8 @@ func TestPoller_AllMetrics(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-	}
+			log:             zap.NewNop().Sugar(),
+		}
 
 	// 通过 pollOnce 直接测试（模拟频率分组后的轮询，intervalSec=60 对应 60000ms）
 	// 设置 resolved metrics
@@ -538,6 +552,7 @@ func TestResolveFrequencyGroups(t *testing.T) {
 
 	p := &Poller{
 		client: mock,
+		log:    zap.NewNop().Sugar(),
 	}
 
 	item := config.ScrapeItem{
@@ -587,6 +602,7 @@ func TestResolveFrequencyGroups_ExplicitMetrics(t *testing.T) {
 
 	p := &Poller{
 		client: mock,
+		log:    zap.NewNop().Sugar(),
 	}
 
 	item := config.ScrapeItem{
@@ -654,6 +670,7 @@ func TestResolveFrequencyGroups_Fallback(t *testing.T) {
 
 	p := &Poller{
 		client: mock,
+		log:    zap.NewNop().Sugar(),
 	}
 
 	item := config.ScrapeItem{

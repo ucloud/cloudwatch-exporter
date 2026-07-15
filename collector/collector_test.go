@@ -1,7 +1,6 @@
 package collector
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -74,9 +73,9 @@ func TestCollector_Collect(t *testing.T) {
 	}
 
 	// 验证 cpu_usage
-	cpuFamily, ok := foundMetrics["ucloud_cpu_usage"]
+	cpuFamily, ok := foundMetrics["cpu_usage"]
 	if !ok {
-		t.Fatal("expected ucloud_cpu_usage metric")
+		t.Fatal("expected cpu_usage metric")
 	}
 	if len(cpuFamily.GetMetric()) != 1 {
 		t.Fatalf("expected 1 cpu_usage metric, got %d", len(cpuFamily.GetMetric()))
@@ -100,9 +99,9 @@ func TestCollector_Collect(t *testing.T) {
 	}
 
 	// 验证 mem_usage
-	memFamily, ok := foundMetrics["ucloud_mem_usage"]
+	memFamily, ok := foundMetrics["mem_usage"]
 	if !ok {
-		t.Fatal("expected ucloud_mem_usage metric")
+		t.Fatal("expected mem_usage metric")
 	}
 	if len(memFamily.GetMetric()) != 1 {
 		t.Fatalf("expected 1 mem_usage metric, got %d", len(memFamily.GetMetric()))
@@ -164,8 +163,8 @@ func TestCollector_MetricNaming(t *testing.T) {
 		t.Fatalf("expected 1 metric family, got %d", len(metricFamilies))
 	}
 
-	// 验证命名规则：ucloud_<metric>
-	expectedName := "ucloud_disk_usage"
+	// 验证命名规则：<metric>
+	expectedName := "disk_usage"
 	if metricFamilies[0].GetName() != expectedName {
 		t.Errorf("expected metric name %s, got %s", expectedName, metricFamilies[0].GetName())
 	}
@@ -313,40 +312,4 @@ func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
 	if labelMap["project_id"] != "org-abc" {
 		t.Errorf("expected project_id=org-abc, got %q", labelMap["project_id"])
 	}
-}
-
-func TestSanitizeMetricName(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected string
-	}{
-		{"simple_metric", "simple_metric"},
-		{"metric.with.dots", "metric_with_dots"},
-		{"metric-with-dashes", "metric_with_dashes"},
-		{"MetricWithCaps", "metricwithcaps"},
-		{"metric__double", "metric_double"},
-		{"_leading", "leading"},
-		{"trailing_", "trailing"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			result := sanitizeMetricName(tt.input)
-			if result != tt.expected {
-				t.Errorf("sanitizeMetricName(%q) = %q, want %q", tt.input, result, tt.expected)
-			}
-		})
-	}
-}
-
-// sanitizeMetricName 辅助函数（从 collector.go 复制，仅用于测试验证）
-func sanitizeMetricName(name string) string {
-	name = strings.ToLower(name)
-	name = strings.ReplaceAll(name, ".", "_")
-	name = strings.ReplaceAll(name, "-", "_")
-	for strings.Contains(name, "__") {
-		name = strings.ReplaceAll(name, "__", "_")
-	}
-	name = strings.Trim(name, "_")
-	return name
 }

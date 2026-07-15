@@ -1,10 +1,12 @@
 package collector
 
 import (
+	"sort"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"cloudwatch-exporter/poller"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // Store 定义存储接口
@@ -32,11 +34,12 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 	samples := c.store.GetAll()
 
 	for _, sample := range samples {
-		// 构建指标名：ucloud_<metric>
-		metricName := "ucloud_" + sample.Metric
+		// 构建指标名
+		metricName := sample.Metric
 
 		// 构建标签：内置标签 + 上游 TagMap
 		labels := map[string]string{
+			"product_key": sample.ProductKey,
 			"resource_id": sample.ResourceId,
 			"region":      sample.Region,
 			"project_id":  sample.ProjectId,
@@ -54,11 +57,16 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 			labelKeys = append(labelKeys, k)
 			labelValues = append(labelValues, v)
 		}
+		// 排序 label keys 确保同一指标名的 label 顺序一致（Prometheus 要求）
+		sort.Strings(labelKeys)
+		for i, k := range labelKeys {
+			labelValues[i] = labels[k]
+		}
 
 		// 构建 Desc
 		desc := prometheus.NewDesc(
-			metricName,            // 指标名
-			"UCloud cloud metric", // help
+			metricName,           // 指标名
+			"Cloud cloud metric", // help
 			labelKeys,
 			nil, // constLabels
 		)

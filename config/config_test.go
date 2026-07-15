@@ -12,7 +12,7 @@ func TestLoad_Success(t *testing.T) {
 [server]
 listen = ":9105"
 
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
@@ -38,8 +38,8 @@ region = "cn-bj2"
 	if cfg.Server.Listen != ":9105" {
 		t.Errorf("expected listen :9105, got %s", cfg.Server.Listen)
 	}
-	if cfg.CloudWatch.Endpoint != "https://api.ucloud.cn" {
-		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.CloudWatch.Endpoint)
+	if cfg.DataSource.Endpoint != "https://api.ucloud.cn" {
+		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", cfg.DataSource.Endpoint)
 	}
 	if len(cfg.Scrape) != 1 {
 		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
@@ -57,7 +57,7 @@ region = "cn-bj2"
 
 func TestLoad_ApplyDefaults(t *testing.T) {
 	content := `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
@@ -87,11 +87,11 @@ region = "cn-bj2"
 	if cfg.Server.MetricsPath != "/metrics" {
 		t.Errorf("expected default metrics_path /metrics, got %s", cfg.Server.MetricsPath)
 	}
-	if cfg.CloudWatch.TimeoutMs != 8000 {
-		t.Errorf("expected default timeout_ms 8000, got %d", cfg.CloudWatch.TimeoutMs)
+	if cfg.DataSource.TimeoutMs != 8000 {
+		t.Errorf("expected default timeout_ms 8000, got %d", cfg.DataSource.TimeoutMs)
 	}
-	if cfg.CloudWatch.Concurrency != 20 {
-		t.Errorf("expected default concurrency 20, got %d", cfg.CloudWatch.Concurrency)
+	if cfg.DataSource.Concurrency != 20 {
+		t.Errorf("expected default concurrency 20, got %d", cfg.DataSource.Concurrency)
 	}
 	if cfg.Poller.StaleMultiplier != 3 {
 		t.Errorf("expected default stale_multiplier 3, got %d", cfg.Poller.StaleMultiplier)
@@ -100,7 +100,7 @@ region = "cn-bj2"
 
 func TestLoad_ConcurrencyLimit(t *testing.T) {
 	content := `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 concurrency = 50  # 超过最大值 20
 
@@ -125,14 +125,14 @@ region = "cn-bj2"
 	}
 
 	// 验证 concurrency 被限制为最大值 20
-	if cfg.CloudWatch.Concurrency != 20 {
-		t.Errorf("expected concurrency capped at 20, got %d", cfg.CloudWatch.Concurrency)
+	if cfg.DataSource.Concurrency != 20 {
+		t.Errorf("expected concurrency capped at 20, got %d", cfg.DataSource.Concurrency)
 	}
 }
 
 func TestLoad_EnvOverride(t *testing.T) {
 	content := `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
@@ -181,7 +181,7 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name: "missing endpoint",
 			content: `
-[cloudwatch]
+[data_source]
 [credential]
 public_key = "pk"
 private_key = "sk"
@@ -192,12 +192,12 @@ metrics = ["cpu"]
 project_id = "org-test"
 region = "cn-bj2"
 `,
-			wantErr: "cloudwatch.endpoint is required",
+			wantErr: "data_source.endpoint is required",
 		},
 		{
 			name: "missing public_key",
 			content: `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 [credential]
 private_key = "sk"
@@ -213,7 +213,7 @@ region = "cn-bj2"
 		{
 			name: "empty scrape",
 			content: `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
@@ -224,7 +224,7 @@ private_key = "sk"
 		{
 			name: "scrape missing product_key",
 			content: `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
@@ -240,7 +240,7 @@ region = "cn-bj2"
 		{
 			name: "scrape missing resource_ids",
 			content: `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 [credential]
 public_key = "pk"
@@ -273,7 +273,7 @@ region = "cn-bj2"
 
 func TestLoad_Tags(t *testing.T) {
 	content := `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 
 [credential]
@@ -326,7 +326,7 @@ tags = { status = ["Running", "Stopped"], env = ["prod"] }
 func TestLoad_Tags_Empty(t *testing.T) {
 	// 验证不配置 tags 时为空 map
 	content := `
-[cloudwatch]
+[data_source]
 endpoint = "https://api.ucloud.cn"
 
 [credential]

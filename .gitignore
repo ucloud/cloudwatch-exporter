@@ -3,6 +3,7 @@
 # Binary（仅锚定仓库根，避免误伤 deploy/ucloud-exporter/ 目录）
 /cloudwatch-exporter
 /bin/
+cloudwatch-exporter.*
 
 # Config
 config.toml
@@ -21,4 +22,11 @@ go.work.sum
 .idea/
 *.swp
 *.swo
+
+# Logs
+*.log
+
+#build
+pkg_build/
+build*
 

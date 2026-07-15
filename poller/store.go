@@ -1,6 +1,7 @@
 package poller
 
 import (
+	"sort"
 	"sync"
 	"time"
 )
@@ -50,17 +51,14 @@ func (s *Store) PutBatch(samples []Sample) {
 	}
 }
 
-// GetAll 返回当前所有未过期的样本
+// GetAll 返回当前所有样本（过期清理由 Prune 负责，此处不做过滤）
 func (s *Store) GetAll() []Sample {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	now := time.Now().Unix()
 	result := make([]Sample, 0, len(s.samples))
 	for _, sample := range s.samples {
-		if sample.StaleAt >= now {
-			result = append(result, sample)
-		}
+		result = append(result, sample)
 	}
 	return result
 }
@@ -82,9 +80,15 @@ func (s *Store) Prune() {
 func seriesKey(productKey, metric, resourceId string, tagMap map[string]string) string {
 	key := productKey + "/" + metric + "/" + resourceId
 	if len(tagMap) > 0 {
+		// 排序 tag keys 确保相同 tagMap 生成相同的 key
+		keys := make([]string, 0, len(tagMap))
+		for k := range tagMap {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
 		key += "/"
-		for k, v := range tagMap {
-			key += k + "=" + v + ","
+		for _, k := range keys {
+			key += k + "=" + tagMap[k] + ","
 		}
 	}
 	return key

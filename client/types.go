@@ -9,11 +9,11 @@ import (
 
 // MetricReqInfo 单个指标请求项（展开后）
 type MetricReqInfo struct {
-	Metric       string         `json:"Metric"`
-	ResourceId   string         `json:"ResourceId"`
+	Metric       string              `json:"Metric"`
+	ResourceId   string              `json:"ResourceId"`
 	Tags         map[string][]string `json:"Tags,omitempty"`
-	TagList      []MetricReqTag `json:"TagList,omitempty"`
-	TagOperation string         `json:"TagOperation,omitempty"`
+	TagList      []MetricReqTag      `json:"TagList,omitempty"`
+	TagOperation string              `json:"TagOperation,omitempty"`
 }
 
 type MetricReqTag struct {
@@ -64,6 +64,20 @@ type MetricPoint struct {
 type MetricDef struct {
 	Metric      string
 	FrequencyMs int32
+}
+
+// GetProductHighPrecisionMetricsRequest 高精度指标查询请求
+type GetProductHighPrecisionMetricsRequest struct {
+	request.CommonBase
+	ProductKey string `json:"ProductKey"`
+	ProjectId  string `json:"ProjectId"`
+}
+
+// GetProductHighPrecisionMetricsResponse 高精度指标查询响应（复用 GetProductMetricsData）
+type GetProductHighPrecisionMetricsResponse struct {
+	response.CommonBase
+	Data       GetProductMetricsData `json:"Data"`
+	TotalCount int                   `json:"TotalCount"`
 }
 
 // GetProductMetricsRequest 获取产品指标列表请求

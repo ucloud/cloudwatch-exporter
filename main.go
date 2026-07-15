@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	stdlog "log"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,56 +16,65 @@ import (
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/collector"
 	"cloudwatch-exporter/config"
+	cloudlog "cloudwatch-exporter/pkg/log"
 	"cloudwatch-exporter/poller"
 )
 
 func main() {
-	configPath := flag.String("config", "config.toml", "config file path")
+	configPath := flag.String("c", "config.toml", "config file path")
 	port := flag.String("p", "", "server listen port (overrides config file)")
 	flag.Parse()
 
 	// 加载配置
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Fatalf("[FATAL] load config: %v", err)
+		stdlog.Fatalf("[FATAL] load config: %v", err)
 	}
+
+	// 初始化日志（必须在配置加载之后）
+	cloudlog.New(cfg.Log)
 
 	// 命令行端口参数覆盖配置文件
 	if *port != "" {
 		cfg.Server.Listen = ":" + *port
 	}
 
-	log.Printf("[INFO] config loaded: endpoint=%s, scrape_items=%d, credential=%s",
-		cfg.CloudWatch.Endpoint, len(cfg.Scrape), cfg.Credential.String())
+	cloudlog.Log().Infof("config loaded: endpoint=%s, scrape_items=%d, credential=%s",
+		cfg.DataSource.Endpoint, len(cfg.Scrape), cfg.Credential.String())
 
 	// 创建客户端
 	cli, err := client.NewClient(
-		cfg.CloudWatch.Endpoint,
+		cfg.DataSource.Endpoint,
 		cfg.Credential.PublicKey,
 		cfg.Credential.PrivateKey,
-		cfg.CloudWatch.TimeoutMs,
+		cfg.DataSource.TimeoutMs,
+		cloudlog.Log(),
 	)
 	if err != nil {
-		log.Fatalf("[FATAL] create client: %v", err)
+		cloudlog.Log().Fatalf("create client: %v", err)
 	}
 
 	// 创建存储和轮询器
 	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.CloudWatch.Concurrency)
+	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.DataSource.Concurrency, cloudlog.Log())
 
 	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	poll.Start(ctx)
-	log.Printf("[INFO] poller started with %d scrape items", len(cfg.Scrape))
+	cloudlog.Log().Infof("poller started with %d scrape items", len(cfg.Scrape))
 
-	// 注册 Prometheus Collector
+	// 注册 CloudWatch 指标到独立 registry
 	ucCollector := collector.NewUCloudCollector(store)
-	prometheus.MustRegister(ucCollector)
-	log.Printf("[INFO] prometheus collector registered")
+	cloudwatchRegistry := prometheus.NewRegistry()
+	cloudwatchRegistry.MustRegister(ucCollector)
+	cloudlog.Log().Infof("cloudwatch collector registered")
 
 	// 启动 HTTP server
-	http.Handle(cfg.Server.MetricsPath, promhttp.Handler())
+	// /metrics: CloudWatch 采集指标（独立 registry）
+	http.Handle(cfg.Server.MetricsPath, promhttp.HandlerFor(cloudwatchRegistry, promhttp.HandlerOpts{}))
+	// /self/metrics: 自监控指标（进程、Go runtime 等，使用默认 registry）
+	http.Handle("/self/metrics", promhttp.Handler())
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("OK"))
@@ -82,20 +91,20 @@ func main() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		<-sigCh
-		log.Printf("[INFO] shutting down...")
+		cloudlog.Log().Infof("shutting down...")
 		cancel()
 		poll.Stop()
 		ctx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := server.Shutdown(ctx); err != nil {
-			log.Printf("[ERROR] server shutdown: %v", err)
+			cloudlog.Log().Errorf("server shutdown: %v", err)
 		}
 	}()
 
-	log.Printf("[INFO] server listening on %s%s", cfg.Server.Listen, cfg.Server.MetricsPath)
+	cloudlog.Log().Infof("server listening on %s%s (metrics) and %s/self/metrics (self-monitoring)", cfg.Server.Listen, cfg.Server.MetricsPath, cfg.Server.Listen)
 	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("[FATAL] server error: %v", err)
+		cloudlog.Log().Fatalf("server error: %v", err)
 	}
 
-	log.Printf("[INFO] exporter stopped")
+	cloudlog.Log().Infof("exporter stopped")
 }
