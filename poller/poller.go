@@ -182,8 +182,6 @@ func (p *Poller) syncResources(ctx context.Context) {
 		return
 	}
 
-	p.log.Infof("syncing resources for %d product/region combinations", len(toSync))
-
 	for _, key := range toSync {
 		resourceIds, err := p.client.ListAllResources(ctx, key.productKey, key.projectId, key.region)
 		if err != nil {
@@ -394,11 +392,9 @@ func (p *Poller) worker(ctx context.Context, id int, workChan <-chan workItem, r
 	for {
 		select {
 		case <-ctx.Done():
-			p.log.Infof(" worker %d stopped", id)
 			return
 		case work, ok := <-workChan:
 			if !ok {
-				p.log.Infof(" worker %d: work channel closed", id)
 				return
 			}
 
@@ -448,13 +444,6 @@ func (p *Poller) resultCollector(ctx context.Context, resultChan <-chan workResu
 			// 转换为 Sample 并写入 store
 			samples := p.convertToSamples(result.scrapeItem, result.projectId, result.region, result.intervalSec, result.response)
 			p.store.PutBatch(samples)
-
-			// 只记录有数据的批次或异常情况
-			if len(samples) > 0 {
-				p.log.Debugf(" collected batch for %s: %d metrics, %d samples", result.scrapeItem.ProductKey, len(result.response.Data.List), len(samples))
-			} else if len(result.response.Data.List) > 0 {
-				p.log.Warnf(" collected batch for %s: %d metrics returned no data points", result.scrapeItem.ProductKey, len(result.response.Data.List))
-			}
 		}
 	}
 }

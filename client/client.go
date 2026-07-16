@@ -255,16 +255,16 @@ func (z *zapSdkLogger) logf(level zapcore.Level, format string, args ...interfac
 }
 
 func (z *zapSdkLogger) Debug(args ...interface{})                   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Print(args ...interface{})                   { z.log(zapcore.InfoLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Info(args ...interface{})                    { z.log(zapcore.InfoLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Print(args ...interface{})                   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Info(args ...interface{})                    { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Warn(args ...interface{})                    { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Warning(args ...interface{})                 { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Error(args ...interface{})                   { z.log(zapcore.ErrorLevel, fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Panic(args ...interface{})                   { z.log(zapcore.PanicLevel, fmt.Sprint(args...)); panic(fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Fatal(args ...interface{})                   { z.log(zapcore.FatalLevel, fmt.Sprint(args...)) }
 func (z *zapSdkLogger) Debugf(f string, args ...interface{})        { z.logf(zapcore.DebugLevel, f, args...) }
-func (z *zapSdkLogger) Printf(f string, args ...interface{})        { z.logf(zapcore.InfoLevel, f, args...) }
-func (z *zapSdkLogger) Infof(f string, args ...interface{})         { z.logf(zapcore.InfoLevel, f, args...) }
+func (z *zapSdkLogger) Printf(f string, args ...interface{})        { z.logf(zapcore.DebugLevel, f, args...) }
+func (z *zapSdkLogger) Infof(f string, args ...interface{})         { z.logf(zapcore.DebugLevel, f, args...) }
 func (z *zapSdkLogger) Warnf(f string, args ...interface{})         { z.logf(zapcore.WarnLevel, f, args...) }
 func (z *zapSdkLogger) Warningf(f string, args ...interface{})      { z.logf(zapcore.WarnLevel, f, args...) }
 func (z *zapSdkLogger) Errorf(f string, args ...interface{})        { z.logf(zapcore.ErrorLevel, f, args...) }

@@ -34,6 +34,14 @@ concurrency    = 20                         # 后台轮询并发数，上限 20
 public_key     = "YOUR_PUBLIC_KEY"          # 公钥（可通过环境变量 PUBLIC_KEY 传入）
 private_key    = "YOUR_PRIVATE_KEY"         # 私钥（可通过环境变量 PRIVATE_KEY 传入）
 
+[log]
+level         = "info"      # 日志级别: debug, info, warn, error
+file          = "stdout"    # 日志文件路径，"stdout" 则输出到标准输出
+max_size      = 10          # 单个日志文件最大大小（MB）
+max_backups   = 7           # 保留的旧日志文件最大数量
+max_age       = 7           # 保留的旧日志文件最大天数
+compress      = false       # 是否压缩旧日志文件
+
 [poller]
 stale_multiplier = 3    # 过期倍数（超过 采集间隔(指标数据上报频率) * multiplier 未更新则停止暴露）
 
@@ -87,6 +95,19 @@ export PRIVATE_KEY="your_private_key"
 |------|------|------|------|
 | `public_key` | 否 | — | 公钥，支持环境变量 `PUBLIC_KEY` |
 | `private_key` | 否 | — | 私钥，支持环境变量 `PRIVATE_KEY` |
+
+#### 日志配置 ([log])
+
+| 字段 | 必填 | 默认 | 说明 |
+|------|------|------|------|
+| `level` | 否 | `info` | 日志级别: `debug`, `info`, `warn`, `error` |
+| `file` | 否 | `stdout` | 日志文件路径，`stdout` 或留空则输出到标准输出 |
+| `max_size` | 否 | `10` | 单个日志文件最大大小（MB） |
+| `max_backups` | 否 | `7` | 保留的旧日志文件最大数量 |
+| `max_age` | 否 | `7` | 保留的旧日志文件最大天数 |
+| `compress` | 否 | `false` | 是否压缩旧日志文件 |
+
+> `max_size`、`max_backups`、`max_age`、`compress` 仅在 `file` 不为 `stdout` 时生效。
 
 #### 轮询配置 ([poller])
 
