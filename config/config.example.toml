@@ -1,34 +1,62 @@
+# =============================================================================
+# CloudWatch Exporter 配置文件
+# =============================================================================
+
 [server]
-listen         = ":9105"       # Exporter HTTP 监听地址
-metrics_path   = "/metrics"    # Prometheus 拉取路径
+# Exporter HTTP 监听地址
+listen         = ":9105"
+# Prometheus 拉取路径
+metrics_path   = "/metrics"
 
 [data_source]
-endpoint       = "https://api.ucloud.cn"   # DataSource API 网关地址
-timeout_ms     = 8000                       # 单次请求超时
-concurrency    = 20                         # 后台轮询并发数（CloudWatch QueryInstant 接口最大支持 20 并发）
+# DataSource API 网关地址
+endpoint       = "https://api.ucloud.cn"
+# 单次请求超时，单位毫秒，最低 10s
+timeout_ms     = 30000
+# 后台轮询并发数，上限 20
+concurrency    = 20
 
 [credential]
-public_key     = "your-public-key-here"     # UCloud 公钥
-private_key    = "your-private-key-here"    # UCloud 私钥
+# 公钥，可通过环境变量 PUBLIC_KEY 传入
+public_key     = "your-public-key-here"
+# 私钥，可通过环境变量 PRIVATE_KEY 传入
+private_key    = "your-private-key-here"
 
 [log]
-level         = "info"           # 日志级别: debug, info, warn, error
-file          = "stdout"         # 日志文件路径，"stdout" 或留空则输出到标准输出
-max_size      = 10               # 单个日志文件最大大小（MB）
-max_backups   = 7                # 保留的旧日志文件最大数量
-max_age       = 7                # 保留的旧日志文件最大天数
-compress      = false            # 是否压缩旧日志文件
+# 日志级别: debug, info, warn, error
+level         = "info"
+# 日志文件路径，"stdout" 或留空则输出到标准输出
+file          = "stdout"
+# 单个日志文件最大大小，单位 MB
+max_size      = 10
+# 保留的旧日志文件最大数量
+max_backups   = 7
+# 保留的旧日志文件最大天数
+max_age       = 7
+# 是否压缩旧日志文件
+compress      = false
 
 [poller]
-stale_multiplier = 3    # 过期倍数（超过 采集间隔 * multiplier 未更新则停止暴露）
+# 过期倍数，超过 采集间隔 * multiplier 未更新则停止暴露
+stale_multiplier = 3
 
-# 采集配置
-[[scrape]]
-product_key  = "uhost"                      # 产品标识
-resource_ids = ["uhost-xxx"]                # 资源 ID 列表
-metrics      = ["uhost_cpu_used"]           # 指标名称列表
-project_id   = "org-xxxxxx"                 # 项目 ID（可选）
-region       = "cn-bj2"                     # 地域（可选）
-# all_metrics  = false                      # 是否导出该产品的所有指标（默认 false）
-# tags = { status = ["Running"] }           # 上游查询标签过滤，key=标签名, values=标签值列表（可选）
+# =============================================================================
+# 采集配置，可配置多个 [[scrape]]
 # 轮询间隔由 GetProductMetrics API 返回的指标上报频率（FrequencyMs）自动决定
+# =============================================================================
+
+[[scrape]]
+# 项目 ID，必填
+project_id   = "org-xxxxxx"
+# 地域，必填
+region       = "cn-bj2"
+# 产品标识
+product_key  = "uhost"
+# 方式1: 指定资源 ID 列表
+resource_ids = ["uhost-xxx"]
+# 方式2: 设为 true 则自动获取配置项目地域产品下所有资源（与 resource_ids 二选一）
+all_resourceid = false
+# 指标名称列表，all_metrics=false 时必填
+metrics      = ["uhost_cpu_used"]
+# 设为 true 则导出所有指标，此时 metrics 可不填
+all_metrics  = false

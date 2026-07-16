@@ -38,7 +38,8 @@ type DataSourceConfig struct {
 }
 
 type PollerConfig struct {
-	StaleMultiplier int `toml:"stale_multiplier"`
+	StaleMultiplier          int `toml:"stale_multiplier"`
+	SyncResourcesIntervalSec int `toml:"sync_resources_interval_sec"`
 }
 
 type CredentialConfig struct {
@@ -67,13 +68,14 @@ func (c CredentialConfig) MarshalJSON() ([]byte, error) {
 }
 
 type ScrapeItem struct {
-	ProductKey  string              `toml:"product_key"`
-	ResourceIds []string            `toml:"resource_ids"`
-	Metrics     []string            `toml:"metrics"`
-	AllMetrics  bool                `toml:"all_metrics"`
-	Tags        map[string][]string `toml:"tags"`
-	ProjectId   string              `toml:"project_id"`
-	Region      string              `toml:"region"`
+	ProductKey    string              `toml:"product_key"`
+	ResourceIds   []string            `toml:"resource_ids"`
+	AllResourceId bool                `toml:"all_resourceid"`
+	Metrics       []string            `toml:"metrics"`
+	AllMetrics    bool                `toml:"all_metrics"`
+	Tags          map[string][]string `toml:"tags"`
+	ProjectId     string              `toml:"project_id"`
+	Region        string              `toml:"region"`
 }
 
 // Load 从文件加载配置，应用默认值并校验
@@ -96,7 +98,7 @@ func Load(path string) (*Config, error) {
 		cfg.Server.MetricsPath = "/metrics"
 	}
 	if cfg.DataSource.TimeoutMs == 0 {
-		cfg.DataSource.TimeoutMs = 8000
+		cfg.DataSource.TimeoutMs = 30000
 	}
 	if cfg.DataSource.Concurrency == 0 {
 		cfg.DataSource.Concurrency = 20
@@ -107,6 +109,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.Poller.StaleMultiplier == 0 {
 		cfg.Poller.StaleMultiplier = 3
+	}
+	if cfg.Poller.SyncResourcesIntervalSec == 0 {
+		cfg.Poller.SyncResourcesIntervalSec = 600 // 默认 10 分钟
 	}
 	if cfg.Log == nil {
 		cfg.Log = &LogOptions{}
@@ -125,10 +130,10 @@ func Load(path string) (*Config, error) {
 	}
 
 	// 环境变量覆盖凭证
-	if pubKey := os.Getenv("UCLOUD_PUBLIC_KEY"); pubKey != "" {
+	if pubKey := os.Getenv("PUBLIC_KEY"); pubKey != "" {
 		cfg.Credential.PublicKey = pubKey
 	}
-	if privKey := os.Getenv("UCLOUD_PRIVATE_KEY"); privKey != "" {
+	if privKey := os.Getenv("PRIVATE_KEY"); privKey != "" {
 		cfg.Credential.PrivateKey = privKey
 	}
 
@@ -145,6 +150,9 @@ func (c *Config) Validate() error {
 	if c.DataSource.Endpoint == "" {
 		return fmt.Errorf("data_source.endpoint is required")
 	}
+	if c.DataSource.TimeoutMs < 10000 {
+		return fmt.Errorf("data_source.timeout_ms must be >= 10000 (10s)")
+	}
 	if c.Credential.PublicKey == "" {
 		return fmt.Errorf("credential.public_key is required")
 	}
@@ -159,8 +167,8 @@ func (c *Config) Validate() error {
 		if item.ProductKey == "" {
 			return fmt.Errorf("scrape[%d].product_key is required", i)
 		}
-		if len(item.ResourceIds) == 0 && !item.AllMetrics {
-			return fmt.Errorf("scrape[%d].resource_ids is required when all_metrics=false", i)
+		if len(item.ResourceIds) == 0 && !item.AllResourceId {
+			return fmt.Errorf("scrape[%d].resource_ids is required when all_resourceid=false", i)
 		}
 		if len(item.Metrics) == 0 && !item.AllMetrics {
 			return fmt.Errorf("scrape[%d].metrics is required when all_metrics=false", i)

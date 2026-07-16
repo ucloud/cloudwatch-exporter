@@ -41,23 +41,18 @@ type QueryInstantData struct {
 }
 
 type MetricInfo struct {
-	Metric  string              `json:"Metric"`
-	Tags    map[string][]string `json:"Tags"`  // 标签：map[key][]values
-	Results []MetricValues      `json:"Results"`
-	ErrCode int                 `json:"ErrCode"`
-	ErrMsg  string              `json:"ErrMsg"`
+	Metric       string         `json:"Metric"`
+	ResourceId   string         `json:"ResourceId"`
+	ResourceName string         `json:"ResourceName"`
+	Results      []MetricResult `json:"Results"`
+	ErrCode      int            `json:"ErrCode"`
+	ErrMsg       string         `json:"ErrMsg"`
 }
 
-type MetricValues struct {
-	ResourceId   string            `json:"ResourceId"`
-	ResourceName string            `json:"ResourceName"`
-	TagMap       map[string]string `json:"TagMap"`
-	Values       []MetricPoint     `json:"Values"`
-}
-
-type MetricPoint struct {
-	Timestamp int64   `json:"Timestamp"`
-	Value     float64 `json:"Value"`
+type MetricResult struct {
+	TagMap    map[string]string `json:"TagMap"`
+	Timestamp int64             `json:"Timestamp"`
+	Value     float64           `json:"Value"`
 }
 
 // MetricDef 指标定义（名称 + 上报频率），由 GetProductMetrics 返回
@@ -99,6 +94,31 @@ type GetProductMetricsData struct {
 	MetricGroups []string         `json:"MetricGroups"`
 	Total        int              `json:"Total"`
 	UnitConfigs  []UnitConfig     `json:"UnitConfigs"`
+}
+
+// ListResourceRequest 获取产品下资源列表请求
+type ListResourceRequest struct {
+	request.CommonBase
+	ProductKey string `json:"ProductKey"`
+	ProjectId  string `json:"ProjectId"`
+	Region     string `json:"Region"`
+	Limit      int    `json:"Limit"`
+	Offset     int    `json:"Offset"`
+}
+
+// ListResourceResponse 获取产品下资源列表响应
+type ListResourceResponse struct {
+	response.CommonBase
+	Data ListResourceData `json:"Data"`
+}
+
+type ListResourceData struct {
+	List  []ResourceItem `json:"List"`
+	Total int            `json:"Total"`
+}
+
+type ResourceItem struct {
+	ResourceId string `json:"ResourceId"`
 }
 
 type MetricListItem struct {

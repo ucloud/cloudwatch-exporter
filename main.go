@@ -56,7 +56,7 @@ func main() {
 
 	// 创建存储和轮询器
 	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.DataSource.Concurrency, cloudlog.Log())
+	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.DataSource.Concurrency, cfg.Poller.SyncResourcesIntervalSec, cloudlog.Log())
 
 	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())

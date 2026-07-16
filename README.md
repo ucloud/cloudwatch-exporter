@@ -54,14 +54,14 @@ all_metrics  = false                       # 是否导出该产品的所有指�
 支持通过环境变量传入凭证，优先级高于配置文件：
 
 ```bash
-export UCLOUD_PUBLIC_KEY="your_public_key"
-export UCLOUD_PRIVATE_KEY="your_private_key"
+export PUBLIC_KEY="your_public_key"
+export PRIVATE_KEY="your_private_key"
 ```
 
 或直接在启动命令中指定：
 
 ```bash
-UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwatch-exporter -p 9105 -c config/config.toml
+PUBLIC_KEY=your_public_key PRIVATE_KEY=your_private_key ./cloudwatch-exporter -p 9105 -c config/config.toml
 ```
 
 ### 3. 启动
@@ -84,8 +84,8 @@ UCLOUD_PUBLIC_KEY=your_public_key UCLOUD_PRIVATE_KEY=your_private_key ./cloudwat
 ./cloudwatch-exporter -c config/config.toml -p 9106
 
 # 通过环境变量传入凭证
-export UCLOUD_PUBLIC_KEY="your_public_key"
-export UCLOUD_PRIVATE_KEY="your_private_key"
+export PUBLIC_KEY="your_public_key"
+export PRIVATE_KEY="your_private_key"
 ./cloudwatch-exporter -c config/config.toml
 ```
 
@@ -145,8 +145,8 @@ docker run -d \
   --name cloudwatch-exporter \
   -p 9105:9105 \
   -v $(pwd)/config:/app/config:ro \
-  -e UCLOUD_PUBLIC_KEY="your_public_key" \
-  -e UCLOUD_PRIVATE_KEY="your_private_key" \
+  -e PUBLIC_KEY="your_public_key" \
+  -e PRIVATE_KEY="your_private_key" \
   cloudwatch-exporter:latest
 ```
 
@@ -192,7 +192,7 @@ make build
 | `public_key` | 是 | — | UCloud 公钥 |
 | `private_key` | 是 | — | UCloud 私钥 |
 
-支持环境变量 `UCLOUD_PUBLIC_KEY` / `UCLOUD_PRIVATE_KEY` 覆盖。
+支持环境变量 `PUBLIC_KEY` / `PRIVATE_KEY` 覆盖。
 
 **获取凭证：**
 - `public_key` 和 `private_key` 可从 [UCloud API 密钥管理](https://console.ucloud.cn/uapi/apikey) 获取
@@ -295,12 +295,12 @@ spec:
       containers:
       - name: cloudwatch-exporter
         env:
-        - name: UCLOUD_PUBLIC_KEY
+        - name: PUBLIC_KEY
           valueFrom:
             secretKeyRef:
               name: ucloud-credentials
               key: public-key
-        - name: UCLOUD_PRIVATE_KEY
+        - name: PRIVATE_KEY
           valueFrom:
             secretKeyRef:
               name: ucloud-credentials

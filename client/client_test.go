@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,14 +40,10 @@ func TestQueryInstant_Success(t *testing.T) {
 		Data: QueryInstantData{
 			List: []MetricInfo{
 				{
-					Metric: "cpu_usage",
-					Results: []MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values: []MetricPoint{
-								{Timestamp: 1720800000, Value: 45.5},
-							},
-						},
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-123",
+					Results: []MetricResult{
+						{Timestamp: 1720800000, Value: 45.5},
 					},
 				},
 			},
@@ -98,11 +95,8 @@ func TestQueryInstant_Success(t *testing.T) {
 	if len(resp.Data.List[0].Results) != 1 {
 		t.Fatalf("expected 1 result, got %d", len(resp.Data.List[0].Results))
 	}
-	if len(resp.Data.List[0].Results[0].Values) != 1 {
-		t.Fatalf("expected 1 value, got %d", len(resp.Data.List[0].Results[0].Values))
-	}
-	if resp.Data.List[0].Results[0].Values[0].Value != 45.5 {
-		t.Errorf("expected value 45.5, got %f", resp.Data.List[0].Results[0].Values[0].Value)
+	if resp.Data.List[0].Results[0].Value != 45.5 {
+		t.Errorf("expected value 45.5, got %f", resp.Data.List[0].Results[0].Value)
 	}
 }
 
@@ -153,6 +147,119 @@ func TestQueryInstant_EmptyMetrics(t *testing.T) {
 	_, err = client.QueryInstant(ctx, "cvm", "org-test", "cn-bj2", []MetricReqInfo{})
 	if err == nil {
 		t.Fatal("expected error for empty metrics")
+	}
+}
+
+func TestListResource_Success(t *testing.T) {
+	mockResp := ListResourceResponse{
+		Data: ListResourceData{
+			List: []ResourceItem{
+				{ResourceId: "uhost-001"},
+				{ResourceId: "uhost-002"},
+				{ResourceId: "uhost-003"},
+			},
+			Total: 3,
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			t.Errorf("expected POST, got %s", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(mockResp)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(
+		server.URL,
+		"test_public",
+		"test_private",
+		5000,
+		zap.NewNop().Sugar(),
+	)
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	ctx := context.Background()
+	resp, err := client.ListResource(ctx, "uhost", "org-test", "cn-bj2", 200, 0)
+	if err != nil {
+		t.Fatalf("ListResource failed: %v", err)
+	}
+
+	if resp.Data.Total != 3 {
+		t.Errorf("expected total 3, got %d", resp.Data.Total)
+	}
+	if len(resp.Data.List) != 3 {
+		t.Errorf("expected 3 items, got %d", len(resp.Data.List))
+	}
+	if resp.Data.List[0].ResourceId != "uhost-001" {
+		t.Errorf("expected uhost-001, got %s", resp.Data.List[0].ResourceId)
+	}
+}
+
+func TestListAllResources_Pagination(t *testing.T) {
+	// 模拟分页：共 450 条，分 3 页返回
+	callCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+
+		var reqBody ListResourceRequest
+		json.NewDecoder(r.Body).Decode(&reqBody)
+
+		// 根据 offset 返回不同页
+		list := make([]ResourceItem, 0)
+		startId := reqBody.Offset + 1
+		endId := min(startId+199, 450)
+		for i := startId; i <= endId; i++ {
+			list = append(list, ResourceItem{
+				ResourceId: fmt.Sprintf("uhost-%03d", i),
+			})
+		}
+
+		resp := ListResourceResponse{
+			Data: ListResourceData{
+				List:  list,
+				Total: 450,
+			},
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(resp)
+	}))
+	defer server.Close()
+
+	client, err := NewClient(
+		server.URL,
+		"test_public",
+		"test_private",
+		5000,
+		zap.NewNop().Sugar(),
+	)
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	ctx := context.Background()
+	ids, err := client.ListAllResources(ctx, "uhost", "org-test", "cn-bj2")
+	if err != nil {
+		t.Fatalf("ListAllResources failed: %v", err)
+	}
+
+	if len(ids) != 450 {
+		t.Errorf("expected 450 resource IDs, got %d", len(ids))
+	}
+	if ids[0] != "uhost-001" {
+		t.Errorf("expected uhost-001, got %s", ids[0])
+	}
+	if ids[449] != "uhost-450" {
+		t.Errorf("expected uhost-450, got %s", ids[449])
+	}
+	if callCount != 3 {
+		t.Errorf("expected 3 API calls, got %d", callCount)
 	}
 }
 

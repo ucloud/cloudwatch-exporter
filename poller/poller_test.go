@@ -17,6 +17,7 @@ type mockClient struct {
 	queryInstantFunc                  func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
 	getProductMetricsFunc             func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 	getProductHighPrecisionMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	listAllResourcesFunc              func(ctx context.Context, productKey, projectId, region string) ([]string, error)
 }
 
 func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
@@ -38,6 +39,13 @@ func (m *mockClient) GetProductHighPrecisionMetrics(ctx context.Context, product
 		return m.getProductHighPrecisionMetricsFunc(ctx, productKey, projectId)
 	}
 	return []client.MetricDef{}, nil
+}
+
+func (m *mockClient) ListAllResources(ctx context.Context, productKey, projectId, region string) ([]string, error) {
+	if m.listAllResourcesFunc != nil {
+		return m.listAllResourcesFunc(ctx, productKey, projectId, region)
+	}
+	return nil, nil
 }
 
 // testPollOnce 测试辅助函数：执行 pollOnce 并处理工作队列
@@ -90,14 +98,10 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 		Data: client.QueryInstantData{
 			List: []client.MetricInfo{
 				{
-					Metric: "cpu_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values: []client.MetricPoint{
-								{Timestamp: time.Now().Unix(), Value: 45.5},
-							},
-						},
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 45.5},
 					},
 				},
 			},
@@ -183,21 +187,17 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 		Data: client.QueryInstantData{
 			List: []client.MetricInfo{
 				{
-					Metric: "cpu_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 45.5}},
-						},
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 45.5},
 					},
 				},
 				{
-					Metric: "mem_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 60.2}},
-						},
+					Metric:     "mem_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 60.2},
 					},
 				},
 			},
@@ -456,30 +456,24 @@ func TestPoller_AllMetrics(t *testing.T) {
 		Data: client.QueryInstantData{
 			List: []client.MetricInfo{
 				{
-					Metric: "cpu_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 45.5}},
-						},
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 45.5},
 					},
 				},
 				{
-					Metric: "mem_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 60.2}},
-						},
+					Metric:     "mem_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 60.2},
 					},
 				},
 				{
-					Metric: "disk_usage",
-					Results: []client.MetricValues{
-						{
-							ResourceId: "uhost-123",
-							Values:     []client.MetricPoint{{Timestamp: time.Now().Unix(), Value: 75.0}},
-						},
+					Metric:     "disk_usage",
+					ResourceId: "uhost-123",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 75.0},
 					},
 				},
 			},
@@ -691,5 +685,234 @@ func TestResolveFrequencyGroups_Fallback(t *testing.T) {
 	}
 	if len(groups[0].metrics) != 2 {
 		t.Errorf("expected 2 fallback metrics, got %d", len(groups[0].metrics))
+	}
+}
+
+func TestPoller_PollOnce_AllResourceId(t *testing.T) {
+	mockResp := &client.QueryInstantResponse{
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-001",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 45.5},
+					},
+				},
+				{
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-002",
+					Results: []client.MetricResult{
+						{Timestamp: time.Now().Unix(), Value: 60.0},
+					},
+				},
+			},
+		},
+	}
+
+	mock := &mockClient{
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			return mockResp, nil
+		},
+	}
+
+	st := NewStore()
+	scrapeItem := config.ScrapeItem{
+		ProductKey:    "uhost",
+		AllResourceId: true, // 无 ResourceIds，从缓存获取
+		Metrics:       []string{"cpu_usage"},
+		ProjectId:     "org-test",
+		Region:        "cn-bj2",
+	}
+
+	p := &Poller{
+		client:          mock,
+		store:           st,
+		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		staleMultiplier: 3,
+		concurrency:     4,
+		log:             zap.NewNop().Sugar(),
+		resourceCache: map[string]map[string]struct{}{
+			"uhost/org-test/cn-bj2": {"uhost-001": {}, "uhost-002": {}},
+		},
+	}
+
+	testPollOnce(t, p, scrapeItem, 60)
+
+	// 验证两个资源的数据都已存入
+	samples := st.GetAll()
+	if len(samples) != 2 {
+		t.Fatalf("expected 2 samples (2 resources × 1 metric), got %d", len(samples))
+	}
+
+	resourceIds := make(map[string]bool)
+	for _, s := range samples {
+		resourceIds[s.ResourceId] = true
+		if s.Value != 45.5 && s.Value != 60.0 {
+			t.Errorf("unexpected value %f for resource %s", s.Value, s.ResourceId)
+		}
+	}
+	if !resourceIds["uhost-001"] {
+		t.Error("expected sample for uhost-001")
+	}
+	if !resourceIds["uhost-002"] {
+		t.Error("expected sample for uhost-002")
+	}
+}
+
+func TestPoller_PollOnce_AllResourceIdEmptyCache(t *testing.T) {
+	// 缓存为空时应跳过轮询
+	mock := &mockClient{
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			t.Error("QueryInstant should not be called when cache is empty")
+			return nil, nil
+		},
+	}
+
+	st := NewStore()
+	scrapeItem := config.ScrapeItem{
+		ProductKey:    "uhost",
+		AllResourceId: true,
+		Metrics:       []string{"cpu_usage"},
+		ProjectId:     "org-test",
+		Region:        "cn-bj2",
+	}
+
+	p := &Poller{
+		client:          mock,
+		store:           st,
+		scrapeItems:     []config.ScrapeItem{scrapeItem},
+		staleMultiplier: 3,
+		concurrency:     4,
+		log:             zap.NewNop().Sugar(),
+		resourceCache:   make(map[string]map[string]struct{}), // 空缓存
+	}
+
+	testPollOnce(t, p, scrapeItem, 60)
+
+	// 缓存为空，不应有任何样本
+	samples := st.GetAll()
+	if len(samples) != 0 {
+		t.Errorf("expected 0 samples with empty cache, got %d", len(samples))
+	}
+}
+
+func TestSyncResources(t *testing.T) {
+	mock := &mockClient{
+		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]string, error) {
+			return []string{"uhost-001", "uhost-002", "uhost-003"}, nil
+		},
+	}
+
+	scrapeItems := []config.ScrapeItem{
+		{
+			ProductKey:    "uhost",
+			AllResourceId: true,
+			ProjectId:     "org-test",
+			Region:        "cn-bj2",
+		},
+	}
+
+	p := &Poller{
+		client:        mock,
+		log:           zap.NewNop().Sugar(),
+		scrapeItems:   scrapeItems,
+		resourceCache: make(map[string]map[string]struct{}),
+	}
+
+	p.syncResources(context.Background())
+
+	p.resourceCacheMu.RLock()
+	cached, ok := p.resourceCache["uhost/org-test/cn-bj2"]
+	p.resourceCacheMu.RUnlock()
+
+	if !ok {
+		t.Fatal("expected resources for uhost in cache")
+	}
+	if len(cached) != 3 {
+		t.Errorf("expected 3 cached resources, got %d", len(cached))
+	}
+	if _, exists := cached["uhost-001"]; !exists {
+		t.Error("expected uhost-001 in cache")
+	}
+	if _, exists := cached["uhost-002"]; !exists {
+		t.Error("expected uhost-002 in cache")
+	}
+	if _, exists := cached["uhost-003"]; !exists {
+		t.Error("expected uhost-003 in cache")
+	}
+}
+
+func TestSyncResources_NoAllResourceId(t *testing.T) {
+	// 没有 all_resourceid=true 的 scrape item 时不应调用 ListAllResources
+	listCalled := false
+	mock := &mockClient{
+		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]string, error) {
+			listCalled = true
+			return nil, nil
+		},
+	}
+
+	scrapeItems := []config.ScrapeItem{
+		{
+			ProductKey:  "uhost",
+			ResourceIds: []string{"uhost-001"},
+			Metrics:     []string{"cpu_usage"},
+			ProjectId:   "org-test",
+			Region:      "cn-bj2",
+			// AllResourceId defaults to false
+		},
+	}
+
+	p := &Poller{
+		client:        mock,
+		log:           zap.NewNop().Sugar(),
+		scrapeItems:   scrapeItems,
+		resourceCache: make(map[string]map[string]struct{}),
+	}
+
+	p.syncResources(context.Background())
+
+	if listCalled {
+		t.Error("ListAllResources should not be called when no AllResourceId=true items")
+	}
+}
+
+func TestSyncResources_DedupSameProductKey(t *testing.T) {
+	// 相同 product_key 只调用一次 ListAllResources
+	callCount := 0
+	mock := &mockClient{
+		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]string, error) {
+			callCount++
+			return []string{"uhost-001", "uhost-002"}, nil
+		},
+	}
+
+	scrapeItems := []config.ScrapeItem{
+		{
+			ProductKey:    "uhost",
+			AllResourceId: true,
+			ProjectId:     "org-test",
+			Region:        "cn-bj2",
+		},
+		{
+			ProductKey:    "uhost",
+			AllResourceId: true,
+			ProjectId:     "org-test",
+			Region:        "cn-bj2", // 相同的 productKey/projectId/region
+		},
+	}
+
+	p := &Poller{
+		client:        mock,
+		log:           zap.NewNop().Sugar(),
+		scrapeItems:   scrapeItems,
+		resourceCache: make(map[string]map[string]struct{}),
+	}
+
+	p.syncResources(context.Background())
+
+	if callCount != 1 {
+		t.Errorf("expected 1 ListAllResources call (dedup), got %d", callCount)
 	}
 }

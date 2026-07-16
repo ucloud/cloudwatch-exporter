@@ -17,6 +17,7 @@ type Client interface {
 	QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
 	GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 	GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	ListAllResources(ctx context.Context, productKey, projectId, region string) ([]string, error)
 }
 
 // frequencyGroup 按上报频率分组的指标集合
@@ -54,18 +55,27 @@ type Poller struct {
 	log             *zap.SugaredLogger
 	wg              sync.WaitGroup
 	stopCh          chan struct{}
+
+	// 资源缓存同步间隔（秒）
+	syncResourcesIntervalSec int
+
+	// 资源缓存：productKey -> set of resourceIds（all_resourceid=true 时使用）
+	resourceCache   map[string]map[string]struct{}
+	resourceCacheMu sync.RWMutex
 }
 
 // NewPoller 创建轮询器
-func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency int, log *zap.SugaredLogger) *Poller {
+func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency, syncResourcesIntervalSec int, log *zap.SugaredLogger) *Poller {
 	return &Poller{
-		client:          cli,
-		store:           store,
-		scrapeItems:     scrapeItems,
-		staleMultiplier: staleMultiplier,
-		concurrency:     concurrency,
-		log:             log,
-		stopCh:          make(chan struct{}),
+		client:                   cli,
+		store:                    store,
+		scrapeItems:              scrapeItems,
+		staleMultiplier:          staleMultiplier,
+		concurrency:              concurrency,
+		log:                      log,
+		stopCh:                   make(chan struct{}),
+		resourceCache:            make(map[string]map[string]struct{}),
+		syncResourcesIntervalSec: syncResourcesIntervalSec,
 	}
 }
 
@@ -76,6 +86,9 @@ func (p *Poller) Start(ctx context.Context) {
 	resultChan := make(chan workResult, 100)
 
 	p.log.Debugf(" poller started with %d workers", p.concurrency)
+
+	// 初始化同步资源缓存（all_resourceid=true 的 scrape item 需要）
+	p.syncResources(ctx)
 
 	// 启动消费者 workers（根据 concurrency 配置）
 	for i := 0; i < p.concurrency; i++ {
@@ -118,6 +131,78 @@ func (p *Poller) Start(ctx context.Context) {
 			}
 		}
 	}()
+
+	// 启动定期资源缓存同步
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		ticker := time.NewTicker(time.Duration(p.syncResourcesIntervalSec) * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				p.syncResources(ctx)
+			case <-p.stopCh:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+// resourceCacheKey 构建资源缓存键：productKey/projectId/region 三元组
+func resourceCacheKey(productKey, projectId, region string) string {
+	return productKey + "/" + projectId + "/" + region
+}
+
+// syncResources 同步资源缓存：对每个 all_resourceid=true 的 scrape item 调用 ListAllResources
+func (p *Poller) syncResources(ctx context.Context) {
+	// 收集需要同步的唯一 (productKey, projectId, region) 组合
+	type syncKey struct {
+		productKey string
+		projectId  string
+		region     string
+	}
+	seen := make(map[syncKey]bool)
+	var toSync []syncKey
+
+	for _, item := range p.scrapeItems {
+		if !item.AllResourceId {
+			continue
+		}
+		key := syncKey{item.ProductKey, item.ProjectId, item.Region}
+		if !seen[key] {
+			seen[key] = true
+			toSync = append(toSync, key)
+		}
+	}
+
+	if len(toSync) == 0 {
+		return
+	}
+
+	p.log.Infof("syncing resources for %d product/region combinations", len(toSync))
+
+	for _, key := range toSync {
+		resourceIds, err := p.client.ListAllResources(ctx, key.productKey, key.projectId, key.region)
+		if err != nil {
+			p.log.Errorf("failed to list resources for %s/%s/%s: %v", key.productKey, key.projectId, key.region, err)
+			continue
+		}
+
+		// 更新缓存
+		p.resourceCacheMu.Lock()
+		idSet := make(map[string]struct{}, len(resourceIds))
+		for _, id := range resourceIds {
+			idSet[id] = struct{}{}
+		}
+		p.resourceCache[resourceCacheKey(key.productKey, key.projectId, key.region)] = idSet
+		p.resourceCacheMu.Unlock()
+
+		p.log.Infof("synced %d resources for product_key=%s, project=%s, region=%s",
+			len(resourceIds), key.productKey, key.projectId, key.region)
+	}
 }
 
 // resolveFrequencyGroups 获取指标上报频率并分组
@@ -249,6 +334,24 @@ func (p *Poller) pollOnce(ctx context.Context, item config.ScrapeItem, intervalS
 	projectId := item.ProjectId
 	region := item.Region
 
+	// all_resourceid=true 时从缓存获取资源 ID 列表
+	if item.AllResourceId {
+		cacheKey := resourceCacheKey(item.ProductKey, item.ProjectId, item.Region)
+		p.resourceCacheMu.RLock()
+		if cached, ok := p.resourceCache[cacheKey]; ok && len(cached) > 0 {
+			item.ResourceIds = make([]string, 0, len(cached))
+			for id := range cached {
+				item.ResourceIds = append(item.ResourceIds, id)
+			}
+		}
+		p.resourceCacheMu.RUnlock()
+
+		if len(item.ResourceIds) == 0 {
+			p.log.Warnf("no cached resources for %s, skipping poll", item.ProductKey)
+			return
+		}
+	}
+
 	// 展开 metricInfos（笛卡尔积：resource × metric × tags）
 	metricInfos := expandMetricInfos(item)
 	totalMetricInfos := len(metricInfos)
@@ -368,20 +471,18 @@ func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region stri
 			continue
 		}
 		for _, result := range metricInfo.Results {
-			for _, point := range result.Values {
-				samples = append(samples, Sample{
-					ProductKey:   item.ProductKey,
-					Metric:       metricInfo.Metric,
-					ResourceId:   result.ResourceId,
-					ResourceName: result.ResourceName,
-					Region:       region,
-					ProjectId:    projectId,
-					TagMap:       result.TagMap,
-					Value:        point.Value,
-					Timestamp:    point.Timestamp,
-					StaleAt:      staleAt,
-				})
-			}
+			samples = append(samples, Sample{
+				ProductKey:   item.ProductKey,
+				Metric:       metricInfo.Metric,
+				ResourceId:   metricInfo.ResourceId,
+				ResourceName: metricInfo.ResourceName,
+				Region:       region,
+				ProjectId:    projectId,
+				TagMap:       result.TagMap,
+				Value:        result.Value,
+				Timestamp:    result.Timestamp,
+				StaleAt:      staleAt,
+			})
 		}
 	}
 	return samples

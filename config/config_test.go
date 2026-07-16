@@ -87,14 +87,17 @@ region = "cn-bj2"
 	if cfg.Server.MetricsPath != "/metrics" {
 		t.Errorf("expected default metrics_path /metrics, got %s", cfg.Server.MetricsPath)
 	}
-	if cfg.DataSource.TimeoutMs != 8000 {
-		t.Errorf("expected default timeout_ms 8000, got %d", cfg.DataSource.TimeoutMs)
+	if cfg.DataSource.TimeoutMs != 30000 {
+		t.Errorf("expected default timeout_ms 30000, got %d", cfg.DataSource.TimeoutMs)
 	}
 	if cfg.DataSource.Concurrency != 20 {
 		t.Errorf("expected default concurrency 20, got %d", cfg.DataSource.Concurrency)
 	}
 	if cfg.Poller.StaleMultiplier != 3 {
 		t.Errorf("expected default stale_multiplier 3, got %d", cfg.Poller.StaleMultiplier)
+	}
+	if cfg.Poller.SyncResourcesIntervalSec != 600 {
+		t.Errorf("expected default sync_resources_interval_sec 600, got %d", cfg.Poller.SyncResourcesIntervalSec)
 	}
 }
 
@@ -151,11 +154,11 @@ region = "cn-bj2"
 	defer os.Remove(tmpFile)
 
 	// 设置环境变量
-	os.Setenv("UCLOUD_PUBLIC_KEY", "env_public")
-	os.Setenv("UCLOUD_PRIVATE_KEY", "env_private")
+	os.Setenv("PUBLIC_KEY", "env_public")
+	os.Setenv("PRIVATE_KEY", "env_private")
 	defer func() {
-		os.Unsetenv("UCLOUD_PUBLIC_KEY")
-		os.Unsetenv("UCLOUD_PRIVATE_KEY")
+		os.Unsetenv("PUBLIC_KEY")
+		os.Unsetenv("PRIVATE_KEY")
 	}()
 
 	cfg, err := Load(tmpFile)
@@ -251,7 +254,7 @@ metrics = ["cpu"]
 project_id = "org-test"
 region = "cn-bj2"
 `,
-			wantErr: "scrape[0].resource_ids is required when all_metrics=false",
+			wantErr: "scrape[0].resource_ids is required when all_resourceid=false",
 		},
 	}
 
@@ -351,6 +354,43 @@ region = "cn-bj2"
 
 	if cfg.Scrape[0].Tags != nil {
 		t.Errorf("expected nil tags when not configured, got %v", cfg.Scrape[0].Tags)
+	}
+}
+
+func TestLoad_AllResourceId(t *testing.T) {
+	// all_resourceid=true 时可以不填 resource_ids
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "uhost"
+all_resourceid = true
+metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if len(cfg.Scrape) != 1 {
+		t.Fatalf("expected 1 scrape item, got %d", len(cfg.Scrape))
+	}
+	if !cfg.Scrape[0].AllResourceId {
+		t.Error("expected AllResourceId=true")
+	}
+	if len(cfg.Scrape[0].ResourceIds) != 0 {
+		t.Errorf("expected empty resource_ids, got %v", cfg.Scrape[0].ResourceIds)
 	}
 }
 
