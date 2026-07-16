@@ -70,7 +70,7 @@ func (c CredentialConfig) MarshalJSON() ([]byte, error) {
 type ScrapeItem struct {
 	ProductKey    string              `toml:"product_key"`
 	ResourceIds   []string            `toml:"resource_ids"`
-	AllResourceId bool                `toml:"all_resourceid"`
+	AllResourceId bool                `toml:"all_resource_id"`
 	Metrics       []string            `toml:"metrics"`
 	AllMetrics    bool                `toml:"all_metrics"`
 	Tags          map[string][]string `toml:"tags"`
@@ -168,7 +168,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("scrape[%d].product_key is required", i)
 		}
 		if len(item.ResourceIds) == 0 && !item.AllResourceId {
-			return fmt.Errorf("scrape[%d].resource_ids is required when all_resourceid=false", i)
+			return fmt.Errorf("scrape[%d].resource_ids is required when all_resource_id=false", i)
 		}
 		if len(item.Metrics) == 0 && !item.AllMetrics {
 			return fmt.Errorf("scrape[%d].metrics is required when all_metrics=false", i)

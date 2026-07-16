@@ -42,8 +42,8 @@ stale_multiplier = 3    # 过期倍数（超过 采集间隔(指标数据上报�
 project_id   = "org-xxxxxx"                # 项目 ID（必填）
 region       = "cn-bj2"                    # 地域（必填）
 product_key  = "uhost"                     # 产品标识
-resource_ids  = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（all_resourceid=false 时必填）
-all_resourceid = false                      # 自动获取该产品下所有资源时为 true，此时 resource_ids 可不填
+resource_ids  = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（all_resource_id=false 时必填）
+all_resource_id = false                     # 自动获取该产品下所有资源时为 true，此时 resource_ids 可不填
 metrics      = ["uhost_cpu_used"]          # 指标名称列表（all_metrics=false 时必填）
 all_metrics  = false                       # 导出所有指标时为 true，此时 metrics 可不填
 ```
@@ -105,8 +105,8 @@ export PRIVATE_KEY="your_private_key"
 | `project_id` | 是 | — | 项目 ID |
 | `region` | 是 | — | 地域标识 |
 | `product_key` | 是 | — | 产品标识，如 `uhost` |
-| `resource_ids` | 条件必填 | — | 资源 ID 列表，`all_resourceid=false` 时必填 |
-| `all_resourceid` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
+| `resource_ids` | 条件必填 | — | 资源 ID 列表，`all_resource_id=false` 时必填 |
+| `all_resource_id` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
 | `metrics` | 条件必填 | — | 指标名称列表，`all_metrics=false` 时必填 |
 | `all_metrics` | 否 | `false` | 设为 `true` 自动导出该产品所有支持指标，此时 `metrics` 可不填 |
 

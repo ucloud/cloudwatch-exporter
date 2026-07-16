@@ -844,7 +844,7 @@ func TestSyncResources(t *testing.T) {
 }
 
 func TestSyncResources_NoAllResourceId(t *testing.T) {
-	// 没有 all_resourceid=true 的 scrape item 时不应调用 ListAllResources
+	// 没有 all_resource_id=true 的 scrape item 时不应调用 ListAllResources
 	listCalled := false
 	mock := &mockClient{
 		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]string, error) {

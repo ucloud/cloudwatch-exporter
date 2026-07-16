@@ -254,7 +254,7 @@ metrics = ["cpu"]
 project_id = "org-test"
 region = "cn-bj2"
 `,
-			wantErr: "scrape[0].resource_ids is required when all_resourceid=false",
+			wantErr: "scrape[0].resource_ids is required when all_resource_id=false",
 		},
 	}
 
@@ -358,7 +358,7 @@ region = "cn-bj2"
 }
 
 func TestLoad_AllResourceId(t *testing.T) {
-	// all_resourceid=true 时可以不填 resource_ids
+	// all_resource_id=true 时可以不填 resource_ids
 	content := `
 [data_source]
 endpoint = "https://api.ucloud.cn"
@@ -369,7 +369,7 @@ private_key = "sk"
 
 [[scrape]]
 product_key = "uhost"
-all_resourceid = true
+all_resource_id = true
 metrics = ["cpu_usage"]
 project_id = "org-test"
 region = "cn-bj2"

@@ -55,7 +55,7 @@ product_key  = "uhost"
 # 方式1: 指定资源 ID 列表
 resource_ids = ["uhost-xxx"]
 # 方式2: 设为 true 则自动获取配置项目地域产品下所有资源（与 resource_ids 二选一）
-all_resourceid = false
+all_resource_id = false
 # 指标名称列表，all_metrics=false 时必填
 metrics      = ["uhost_cpu_used"]
 # 设为 true 则导出所有指标，此时 metrics 可不填

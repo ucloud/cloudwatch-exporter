@@ -59,7 +59,7 @@ type Poller struct {
 	// 资源缓存同步间隔（秒）
 	syncResourcesIntervalSec int
 
-	// 资源缓存：productKey -> set of resourceIds（all_resourceid=true 时使用）
+	// 资源缓存：productKey -> set of resourceIds（all_resource_id=true 时使用）
 	resourceCache   map[string]map[string]struct{}
 	resourceCacheMu sync.RWMutex
 }
@@ -87,7 +87,7 @@ func (p *Poller) Start(ctx context.Context) {
 
 	p.log.Debugf(" poller started with %d workers", p.concurrency)
 
-	// 初始化同步资源缓存（all_resourceid=true 的 scrape item 需要）
+	// 初始化同步资源缓存（all_resource_id=true 的 scrape item 需要）
 	p.syncResources(ctx)
 
 	// 启动消费者 workers（根据 concurrency 配置）
@@ -156,7 +156,7 @@ func resourceCacheKey(productKey, projectId, region string) string {
 	return productKey + "/" + projectId + "/" + region
 }
 
-// syncResources 同步资源缓存：对每个 all_resourceid=true 的 scrape item 调用 ListAllResources
+// syncResources 同步资源缓存：对每个 all_resource_id=true 的 scrape item 调用 ListAllResources
 func (p *Poller) syncResources(ctx context.Context) {
 	// 收集需要同步的唯一 (productKey, projectId, region) 组合
 	type syncKey struct {
@@ -334,7 +334,7 @@ func (p *Poller) pollOnce(ctx context.Context, item config.ScrapeItem, intervalS
 	projectId := item.ProjectId
 	region := item.Region
 
-	// all_resourceid=true 时从缓存获取资源 ID 列表
+	// all_resource_id=true 时从缓存获取资源 ID 列表
 	if item.AllResourceId {
 		cacheKey := resourceCacheKey(item.ProductKey, item.ProjectId, item.Region)
 		p.resourceCacheMu.RLock()

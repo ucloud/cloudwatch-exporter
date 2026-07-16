@@ -6,6 +6,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	sdkhttp "github.com/ucloud/ucloud-sdk-go/private/protocol/http"
 	"github.com/ucloud/ucloud-sdk-go/ucloud"
 	"github.com/ucloud/ucloud-sdk-go/ucloud/auth"
@@ -13,6 +14,15 @@ import (
 	"github.com/ucloud/ucloud-sdk-go/ucloud/request"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+)
+
+// queryInstantBatchTotal 统计 QueryInstant API 调用次数（按结果分：success / error）
+var queryInstantBatchTotal = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "cloudwatch_query_instant_batch_total",
+		Help: "Total number of QueryInstant (queryInstantBatch) API calls.",
+	},
+	[]string{"result"}, // "success" or "error"
 )
 
 // Client 封装 UCloud SDK 的通用网关调用
@@ -23,6 +33,10 @@ type Client struct {
 	endpoint string
 	timeout  time.Duration
 	log      *zap.SugaredLogger
+}
+
+func init() {
+	prometheus.MustRegister(queryInstantBatchTotal)
 }
 
 // NewClient 构建客户端
@@ -81,16 +95,19 @@ func (c *Client) queryInstantBatch(productKey, projectId, region string, metricI
 	respBody := &QueryInstantResponse{}
 	err := c.client.InvokeAction("QueryLatestMetricData", req, respBody)
 	if err != nil {
+		queryInstantBatchTotal.WithLabelValues("error").Inc()
 		c.log.Errorf("[ERROR] QueryInstant request failed: ProductKey=%s, ProjectId=%s, Region=%s, MetricInfos=%+v, err=%v",
 			req.ProductKey, req.ProjectId, req.Region, req.MetricInfos, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
+		queryInstantBatchTotal.WithLabelValues("error").Inc()
 		c.log.Errorf("[ERROR] QueryInstant response error: ProductKey=%s, ProjectId=%s, Region=%s, RetCode=%d, Message=%s",
 			req.ProductKey, req.ProjectId, req.Region, respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
+	queryInstantBatchTotal.WithLabelValues("success").Inc()
 	return respBody, nil
 }
 
