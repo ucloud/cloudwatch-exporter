@@ -198,7 +198,7 @@ func (p *Poller) syncResources(ctx context.Context) {
 		p.resourceCache[resourceCacheKey(key.productKey, key.projectId, key.region)] = idSet
 		p.resourceCacheMu.Unlock()
 
-		p.log.Infof("synced %d resources for product_key=%s, project=%s, region=%s",
+		p.log.Debugf("synced %d resources for product_key=%s, project=%s, region=%s",
 			len(resourceIds), key.productKey, key.projectId, key.region)
 	}
 }
