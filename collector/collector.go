@@ -47,6 +47,9 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 		if sample.ResourceName != "" {
 			labels["resource_name"] = sample.ResourceName
 		}
+		if sample.ResourceRemark != "" {
+			labels["resource_remark"] = sample.ResourceRemark
+		}
 		for k, v := range sample.TagMap {
 			labels[k] = v
 		}

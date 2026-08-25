@@ -41,12 +41,13 @@ type QueryInstantData struct {
 }
 
 type MetricInfo struct {
-	Metric       string         `json:"Metric"`
-	ResourceId   string         `json:"ResourceId"`
-	ResourceName string         `json:"ResourceName"`
-	Results      []MetricResult `json:"Results"`
-	ErrCode      int            `json:"ErrCode"`
-	ErrMsg       string         `json:"ErrMsg"`
+	Metric         string         `json:"Metric"`
+	ResourceId     string         `json:"ResourceId"`
+	ResourceName   string         `json:"ResourceName"`
+	ResourceRemark string         `json:"ResourceRemark"`
+	Results        []MetricResult `json:"Results"`
+	ErrCode        int            `json:"ErrCode"`
+	ErrMsg         string         `json:"ErrMsg"`
 }
 
 type MetricResult struct {
