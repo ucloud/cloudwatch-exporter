@@ -461,16 +461,17 @@ func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region stri
 		}
 		for _, result := range metricInfo.Results {
 			samples = append(samples, Sample{
-				ProductKey:   item.ProductKey,
-				Metric:       metricInfo.Metric,
-				ResourceId:   metricInfo.ResourceId,
-				ResourceName: metricInfo.ResourceName,
-				Region:       region,
-				ProjectId:    projectId,
-				TagMap:       result.TagMap,
-				Value:        result.Value,
-				Timestamp:    result.Timestamp,
-				StaleAt:      staleAt,
+				ProductKey:     item.ProductKey,
+				Metric:         metricInfo.Metric,
+				ResourceId:     metricInfo.ResourceId,
+				ResourceName:   metricInfo.ResourceName,
+				ResourceRemark: metricInfo.ResourceRemark,
+				Region:         region,
+				ProjectId:      projectId,
+				TagMap:         result.TagMap,
+				Value:          result.Value,
+				Timestamp:      result.Timestamp,
+				StaleAt:        staleAt,
 			})
 		}
 	}

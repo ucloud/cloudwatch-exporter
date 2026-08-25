@@ -8,16 +8,17 @@ import (
 
 // Sample 单个样本点（productKey+metric+resourceId+tags 组合唯一标识一个时间序列）
 type Sample struct {
-	ProductKey   string
-	Metric       string
-	ResourceId   string
-	ResourceName string
-	Region       string
-	ProjectId    string
-	TagMap       map[string]string
-	Value        float64
-	Timestamp    int64
-	StaleAt      int64 // 超过此时间戳视为过期
+	ProductKey     string
+	Metric         string
+	ResourceId     string
+	ResourceName   string
+	ResourceRemark string
+	Region         string
+	ProjectId      string
+	TagMap         map[string]string
+	Value          float64
+	Timestamp      int64
+	StaleAt        int64 // 超过此时间戳视为过期
 }
 
 // Store 内存缓存（线程安全）
