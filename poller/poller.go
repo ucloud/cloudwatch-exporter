@@ -2,6 +2,7 @@ package poller
 
 import (
 	"context"
+	"maps"
 	"sort"
 	"sync"
 	"time"
@@ -62,7 +63,21 @@ type Poller struct {
 	// 资源缓存：productKey -> set of resourceIds（all_resource_id=true 时使用）
 	resourceCache   map[string]map[string]struct{}
 	resourceCacheMu sync.RWMutex
+
+	// 别名匹配情况：scrape 标识 -> 该 scrape 已出现过的 label 名（用于报告写错的别名源）
+	aliasMu      sync.Mutex
+	aliasReports map[string]*aliasReport
 }
+
+// aliasReport 记录某个 scrape 已出现过的 label 名，用于在首轮采集后
+// 报告匹配不到任何 label 的别名源（源名写错是静默失效的，不报出来用户无从发现）
+type aliasReport struct {
+	seen     map[string]struct{}
+	reported bool
+}
+
+// aliasReportDelay 首轮采集后等待多久再检查别名匹配情况（留出各分组第一批响应到达的时间）
+const aliasReportDelay = 30 * time.Second
 
 // NewPoller 创建轮询器
 func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency, syncResourcesIntervalSec int, log *zap.SugaredLogger) *Poller {
@@ -75,6 +90,7 @@ func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleM
 		log:                      log,
 		stopCh:                   make(chan struct{}),
 		resourceCache:            make(map[string]map[string]struct{}),
+		aliasReports:             make(map[string]*aliasReport),
 		syncResourcesIntervalSec: syncResourcesIntervalSec,
 	}
 }
@@ -448,19 +464,132 @@ func (p *Poller) resultCollector(ctx context.Context, resultChan <-chan workResu
 	}
 }
 
+// rawLabels 构建别名生效前的 label 集合：内置 label + 上游 TagMap 原样 key
+func rawLabels(sample Sample, tagMap map[string]string) map[string]string {
+	raw := make(map[string]string, len(tagMap)+6)
+
+	raw["product_key"] = sample.ProductKey
+	raw["resource_id"] = sample.ResourceId
+	raw["region"] = sample.Region
+	raw["project_id"] = sample.ProjectId
+	if sample.ResourceName != "" {
+		raw["resource_name"] = sample.ResourceName
+	}
+	if sample.ResourceRemark != "" {
+		raw["resource_remark"] = sample.ResourceRemark
+	}
+	// 上游 TagMap 的 key 原样使用，与内置 label 同名时以 TagMap 为准（保持既有语义）
+	maps.Copy(raw, tagMap)
+
+	return raw
+}
+
+// buildLabels 构建样本的最终 label 集合：内置 label + 上游 TagMap，再应用别名映射。
+// label 名原样透传、不做大小写转换；需要归一化时由别名配置承担。
+// 结果在写入 store 时定稿，使 store 的序列身份与对外暴露的身份保持一致。
+func buildLabels(sample Sample, tagMap, aliases map[string]string) map[string]string {
+	raw := rawLabels(sample, tagMap)
+
+	if len(aliases) == 0 {
+		return raw
+	}
+
+	// 按名排序遍历，保证别名撞名时结果确定（不随 map 遍历顺序变化）
+	names := make([]string, 0, len(raw))
+	for name := range raw {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	labels := make(map[string]string, len(raw))
+	for _, name := range names {
+		if alias, ok := aliases[name]; ok {
+			// 别名目标与其它 label 撞名时，排序靠后的源名胜出，结果确定
+			labels[alias] = raw[name]
+			continue
+		}
+		labels[name] = raw[name]
+	}
+	return labels
+}
+
+// scrapeKey 标识一个 scrape 目标（同一目标下各分组的可用 label 名相同）
+func scrapeKey(productKey, projectId, region string) string {
+	return productKey + "/" + projectId + "/" + region
+}
+
+// noteLabels 累积某个 scrape 出现过的 label 名；第一次累积时安排一次别名匹配检查。
+// 延迟到首轮采集之后再查，避免各分组响应到达先后造成的误报。
+func (p *Poller) noteLabels(key string, names map[string]struct{}) {
+	p.aliasMu.Lock()
+	defer p.aliasMu.Unlock()
+
+	if p.aliasReports == nil {
+		p.aliasReports = make(map[string]*aliasReport)
+	}
+	rep := p.aliasReports[key]
+	if rep == nil {
+		rep = &aliasReport{seen: make(map[string]struct{}, len(names))}
+		p.aliasReports[key] = rep
+		time.AfterFunc(aliasReportDelay, func() { p.reportUnmatchedAliases(key) })
+	}
+	for name := range names {
+		rep.seen[name] = struct{}{}
+	}
+}
+
+// reportUnmatchedAliases 报告匹配不到任何 label 的别名源，并列出实际可用的 label 名。
+// 源名写错时别名会静默失效，这个告警是用户发现写错的唯一途径（尤其是上游 key 含
+// `.`、`-` 等字符时，`/metrics` 上显示的是转义后的名字，照着抄会抄错）。
+// 每个 scrape 只报告一次。
+func (p *Poller) reportUnmatchedAliases(key string) {
+	p.aliasMu.Lock()
+	rep := p.aliasReports[key]
+	if rep == nil || rep.reported {
+		p.aliasMu.Unlock()
+		return
+	}
+	rep.reported = true
+	available := make([]string, 0, len(rep.seen))
+	matched := make(map[string]struct{}, len(rep.seen))
+	for name := range rep.seen {
+		available = append(available, name)
+		matched[name] = struct{}{}
+	}
+	p.aliasMu.Unlock()
+	sort.Strings(available)
+
+	for _, item := range p.scrapeItems {
+		if scrapeKey(item.ProductKey, item.ProjectId, item.Region) != key {
+			continue
+		}
+		for src := range item.LabelAliases {
+			if _, ok := matched[src]; ok {
+				continue
+			}
+			p.log.Warnf("label_aliases 源名 %q 未匹配到任何 label，该别名不会生效；本次采集到的 label 名: %v", src, available)
+		}
+	}
+}
+
 // convertToSamples 将上游响应转为 Sample 列表
 func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region string, intervalSec int, resp *client.QueryInstantResponse) []Sample {
 	now := time.Now().Unix()
 	staleAt := now + int64(intervalSec*p.staleMultiplier)
 
 	var samples []Sample
+	// 收集本次响应出现过的 label 名，供别名匹配检查（内置 label 名固定）
+	seenNames := make(map[string]struct{}, len(config.BuiltinLabelNames))
+	for _, name := range config.BuiltinLabelNames {
+		seenNames[name] = struct{}{}
+	}
 	for _, metricInfo := range resp.Data.List {
 		if metricInfo.ErrCode != 0 {
 			p.log.Warnf(" metric %s query error: code=%d, msg=%s", metricInfo.Metric, metricInfo.ErrCode, metricInfo.ErrMsg)
 			continue
 		}
 		for _, result := range metricInfo.Results {
-			samples = append(samples, Sample{
+			sample := Sample{
 				ProductKey:     item.ProductKey,
 				Metric:         metricInfo.Metric,
 				ResourceId:     metricInfo.ResourceId,
@@ -468,13 +597,18 @@ func (p *Poller) convertToSamples(item config.ScrapeItem, projectId, region stri
 				ResourceRemark: metricInfo.ResourceRemark,
 				Region:         region,
 				ProjectId:      projectId,
-				TagMap:         result.TagMap,
 				Value:          result.Value,
 				Timestamp:      result.Timestamp,
 				StaleAt:        staleAt,
-			})
+			}
+			sample.Labels = buildLabels(sample, result.TagMap, item.LabelAliases)
+			for name := range result.TagMap {
+				seenNames[name] = struct{}{}
+			}
+			samples = append(samples, sample)
 		}
 	}
+	p.noteLabels(scrapeKey(item.ProductKey, projectId, region), seenNames)
 	return samples
 }
 

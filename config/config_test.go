@@ -256,6 +256,114 @@ region = "cn-bj2"
 `,
 			wantErr: "scrape[0].resource_ids is required when all_resource_id=false",
 		},
+		{
+			name: "label_aliases empty source name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { "" = "zone" }
+`,
+			wantErr: `scrape[0].label_aliases: source name must not be empty`,
+		},
+		{
+			name: "label_aliases empty target name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { az = "" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "" must be a valid label name (^[a-zA-Z_][a-zA-Z0-9_]*$)`,
+		},
+		{
+			name: "label_aliases reserved __ target name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { AZ = "__az" }
+`,
+			wantErr: `scrape[0].label_aliases[AZ]: target name "__az" must not use the reserved "__" prefix`,
+		},
+		{
+			name: "label_aliases invalid target name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { az = "1zone" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "1zone" must be a valid label name (^[a-zA-Z_][a-zA-Z0-9_]*$)`,
+		},
+		{
+			name: "label_aliases duplicate target name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { az = "zone", az2 = "zone" }
+`,
+			wantErr: `scrape[0].label_aliases[az2]: duplicate target name "zone" (already used by "az")`,
+		},
+		{
+			name: "label_aliases conflicts with builtin label",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { az = "region" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "region" conflicts with built-in label`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -354,6 +462,112 @@ region = "cn-bj2"
 
 	if cfg.Scrape[0].Tags != nil {
 		t.Errorf("expected nil tags when not configured, got %v", cfg.Scrape[0].Tags)
+	}
+}
+
+func TestLoad_LabelAliases(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { AZ = "az", resource_id = "id" }
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	// 源名大小写敏感、原样保留（大写源名用于匹配上游的大写 key）
+	aliases := cfg.Scrape[0].LabelAliases
+	if len(aliases) != 2 {
+		t.Fatalf("expected 2 aliases, got %d: %v", len(aliases), aliases)
+	}
+	if got := aliases["AZ"]; got != "az" {
+		t.Errorf("expected AZ -> az, got %q", got)
+	}
+	if got := aliases["resource_id"]; got != "id" {
+		t.Errorf("expected resource_id -> id, got %q", got)
+	}
+}
+
+func TestLoad_LabelAliases_NonLegacySourceNames(t *testing.T) {
+	// 源名只是查找键，允许上游可能返回的任意 key（含 -、.、/），
+	// 否则「用别名归一化上游怪 key」这条用途就无路可走
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
+label_aliases = { "my-tag" = "my_tag", "k8s.io/node" = "node" }
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	aliases := cfg.Scrape[0].LabelAliases
+	if got := aliases["my-tag"]; got != "my_tag" {
+		t.Errorf("expected my-tag -> my_tag, got %q", got)
+	}
+	if got := aliases["k8s.io/node"]; got != "node" {
+		t.Errorf("expected k8s.io/node -> node, got %q", got)
+	}
+}
+
+func TestLoad_LabelAliases_Empty(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu_usage"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if cfg.Scrape[0].LabelAliases != nil {
+		t.Errorf("expected nil label_aliases when not configured, got %v", cfg.Scrape[0].LabelAliases)
 	}
 }
 
@@ -463,7 +677,7 @@ func TestCredentialConfig_MarshalJSON(t *testing.T) {
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > len(substr) &&
 		(s[:len(substr)] == substr || s[len(s)-len(substr):] == substr ||
-		len(s) > len(substr)+1 && containsMiddle(s, substr)))
+			len(s) > len(substr)+1 && containsMiddle(s, substr)))
 }
 
 func containsMiddle(s, substr string) bool {

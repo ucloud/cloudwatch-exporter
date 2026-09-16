@@ -60,3 +60,27 @@ all_resource_id = false
 metrics      = ["uhost_cpu_used"]
 # 设为 true 则导出所有指标，此时 metrics 可不填
 all_metrics  = false
+# -----------------------------------------------------------------------------
+# label 别名（可选）：把 label 名改成你期望的名字
+#   语法：源 label 名 = 输出 label 名
+#
+#   源名必须与「上游 TagMap 的 key」或「内置 label 名」完全一致（大小写敏感）。
+#
+#   ⚠ 不要直接照抄 /metrics 上看到的 label 名。Prometheus 输出时会对 label 名做转义
+#     （例如 `.` 变成 `_`），/metrics 上显示的名字未必是上游真实的 key。例如：
+#
+#       上游真实 key:  ucs:general.ParentResourceID
+#       /metrics 显示: ucs:general_ParentResourceID   ← 照着这个配会匹配不上
+#
+#     源名写错时别名会静默失效。启动约 30 秒后日志里会有一条 WARN 告诉你哪个源名没匹配上、
+#     并列出本次采集实际用到的 label 名，照着它改即可。用真实 key 配则是这样：
+#
+# label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
+#
+#   注意事项：
+#     - 未列出的 label 原样保留，改别名不会影响它们
+#     - 目标名不能是内置 label（product_key / resource_id / region / project_id /
+#       resource_name / resource_remark）或以 __ 开头，否则启动报错
+#     - 给 resource_id / region / project_id 改名会让自带 Grafana 面板查不到数据，
+#       非必要不建议改
+# -----------------------------------------------------------------------------

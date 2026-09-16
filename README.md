@@ -128,7 +128,53 @@ ucloud_<metric_name>{labels...}
 ```
 
 - `metric_name`: 指标名称，原样取自配置/上游（不做大小写或字符转换）
-- `labels`: 默认包含 `resource_id`（必含）、`resource_name`、`region`、`project_id` 以及上游 `TagMap` 动态标签
+- `labels`: 默认包含 `product_key`、`resource_id`、`region`、`project_id`、`resource_name`、`resource_remark`，以及上游 `TagMap` 动态标签
+- 内置 label 名固定为小写（如上），上游 `TagMap` 的 key **原样透传**，exporter 不做大小写或字符转换
+
+### label 别名
+
+可为每个 `[[scrape]]` 单独配置 `label_aliases`，把 label 名重命名为你期望的名字：
+
+```toml
+[[scrape]]
+product_key   = "uhost"
+resource_ids  = ["uhost-xxx"]
+all_metrics   = true
+label_aliases = { AZ = "az", resource_id = "id" }
+```
+
+- 格式为 `源 label 名 = 输出 label 名`
+- **源名大小写敏感**：必须与上游 `TagMap` 的 key 或内置 label 名**完全一致**。例如上游返回的 key 是 `AZ`，就必须写 `AZ = "..."`，写 `az` 匹配不上
+- **源名不要求是合法 label 名**：上游 key 含 `-`、`.`、`/` 等字符时，照原样写即可，例如 `{ "my-tag" = "my_tag" }`
+- **目标名**须是合法 label 名（`^[a-zA-Z_][a-zA-Z0-9_]*$`），且不能以 Prometheus 保留前缀 `__` 开头
+- 内置 label 与上游 `TagMap` label 都可被重命名
+- 上游 key 大小写不统一时（如 `AZ`），用别名归一化：`label_aliases = { AZ = "az" }`
+- 改名在**采集落库时**定稿，因此不同 `[[scrape]]` 可以给同一指标配不同别名，导出的序列互不干扰
+
+启动时会校验别名配置，以下情况会直接报错退出：
+
+| 情况 | 说明 |
+|------|------|
+| 源名为空 | 必须非空 |
+| 目标名不是合法 label 名 | 须匹配 `^[a-zA-Z_][a-zA-Z0-9_]*$` |
+| 目标名以 `__` 开头 | `__` 是 Prometheus 保留前缀 |
+| 目标名重复 | 同一 `[[scrape]]` 内两个源名映射到同一目标名 |
+| 目标名与内置 label 冲突 | 如 `az = "region"`。内置 label 名为 `product_key`、`resource_id`、`region`、`project_id`、`resource_name`、`resource_remark` |
+
+> **⚠ 不要照抄 `/metrics` 上的 label 名**：Prometheus 输出时会对 label 名做转义（`.` 会变成 `_`，其它字符也可能），所以 `/metrics` 显示的名字未必是上游真实的 key。例如上游真实 key 是 `ucs:general.ParentResourceID`，`/metrics` 上显示为 `ucs:general_ParentResourceID`，照着它配会匹配不上。
+>
+> **源名写错不会被启动校验发现**：上游的 key 有哪些是运行期才知道的，拼写错误或大小写不符无法在启动时检出。这类别名会静默不生效、label 保持上游原名。
+>
+> 为此，启动约 30 秒后如果存在匹配不到任何 label 的别名源，日志里会有一条 WARN，并列出本次采集实际用到的 label 名：
+>
+> ```
+> WARN  label_aliases 源名 "ucs:general_ParentResourceID" 未匹配到任何 label，该别名不会生效；
+>       本次采集到的 label 名: [product_key project_id region resource_id resource_name ucs:general.ParentResourceID]
+> ```
+>
+> 照它列出的名字改即可。该告警每个 `[[scrape]]` 只出现一次。
+
+> **别名目标撞上其它 label 时**：如果目标名恰好等于上游另一个 tag 的 key（例如 `{ NodeGroupId = "AZ" }` 而上游同时有 `AZ` tag），两者会落到同一个 label 名上，按名排序靠后的源胜出，另一个的值被丢弃——这一点无法在启动时检出。取名时避开已知的上游 tag key 即可。
 
 ## Docker 部署
 
@@ -222,6 +268,7 @@ make build
 | `resource_ids` | 条件必填 | — | 资源 ID 列表 |
 | `metrics` | 条件必填 | — | 指标名称列表 |
 | `all_metrics` | 否 | `false` | 是否导出所有支持指标 |
+| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`，见 [label 别名](#label-别名) |
 
 > `resource_ids` / `metrics` 在 `all_metrics=false` 时必填。产品列表见 [CloudWatch 指标参考](https://docs.ucloud.cn/cloudwatch/metric/intro)。
 

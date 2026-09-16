@@ -130,6 +130,7 @@ export PRIVATE_KEY="your_private_key"
 | `all_resource_id` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
 | `metrics` | 条件必填 | — | 指标名称列表，`all_metrics=false` 时必填 |
 | `all_metrics` | 否 | `false` | 设为 `true` 自动导出该产品所有支持指标，此时 `metrics` 可不填 |
+| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [README](README.md#label-别名) |
 
 ## 3. 启动
 
@@ -177,7 +178,7 @@ curl http://localhost:9105/metrics
 uhost_cpu_used{product_key="uhost",resource_id="uhost-xxx",resource_name="test-host",region="cn-bj2",project_id="org-xxxxxx"} 45.5 1720857600000
 ```
 
-指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`region`、`project_id`。
+指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](README.md#label-别名)。
 
 ## 5. Prometheus 接入
 

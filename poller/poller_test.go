@@ -3,10 +3,12 @@ package poller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/config"
@@ -14,10 +16,10 @@ import (
 
 // mockClient 模拟客户端
 type mockClient struct {
-	queryInstantFunc                  func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
-	getProductMetricsFunc             func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	queryInstantFunc                   func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
+	getProductMetricsFunc              func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
 	getProductHighPrecisionMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
-	listAllResourcesFunc              func(ctx context.Context, productKey, projectId, region string) ([]string, error)
+	listAllResourcesFunc               func(ctx context.Context, productKey, projectId, region string) ([]string, error)
 }
 
 func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
@@ -129,8 +131,8 @@ func TestPoller_PollOnce_Success(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-			log:             zap.NewNop().Sugar(),
-		}
+		log:             zap.NewNop().Sugar(),
+	}
 
 	testPollOnce(t, p, scrapeItem, 60)
 
@@ -169,8 +171,8 @@ func TestPoller_PollOnce_ClientError(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-			log:             zap.NewNop().Sugar(),
-		}
+		log:             zap.NewNop().Sugar(),
+	}
 
 	// pollOnce 不返回 error，只记录日志，因此不会导致测试失败
 	testPollOnce(t, p, scrapeItem, 60)
@@ -225,8 +227,8 @@ func TestPoller_PollOnce_MultipleMetrics(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-			log:             zap.NewNop().Sugar(),
-		}
+		log:             zap.NewNop().Sugar(),
+	}
 
 	testPollOnce(t, p, scrapeItem, 60)
 
@@ -502,8 +504,8 @@ func TestPoller_AllMetrics(t *testing.T) {
 		scrapeItems:     []config.ScrapeItem{scrapeItem},
 		staleMultiplier: 3,
 		concurrency:     4,
-			log:             zap.NewNop().Sugar(),
-		}
+		log:             zap.NewNop().Sugar(),
+	}
 
 	// 通过 pollOnce 直接测试（模拟频率分组后的轮询，intervalSec=60 对应 60000ms）
 	// 设置 resolved metrics
@@ -914,5 +916,241 @@ func TestSyncResources_DedupSameProductKey(t *testing.T) {
 
 	if callCount != 1 {
 		t.Errorf("expected 1 ListAllResources call (dedup), got %d", callCount)
+	}
+}
+
+func TestStore_SameLabelsOverwrite(t *testing.T) {
+	store := NewStore()
+	labels := map[string]string{"product_key": "uhost", "resource_id": "uhost-1"}
+
+	store.Put(Sample{Metric: "cpu", Labels: labels, Value: 1})
+	store.Put(Sample{Metric: "cpu", Labels: labels, Value: 2})
+
+	got := store.GetAll()
+	if len(got) != 1 {
+		t.Fatalf("expected 1 series for identical labels, got %d", len(got))
+	}
+	if got[0].Value != 2 {
+		t.Errorf("expected last write to win, got value %v", got[0].Value)
+	}
+}
+
+func TestStore_DifferentLabelsAreDistinctSeries(t *testing.T) {
+	// 同一采集目标、不同别名 → 最终 label 名不同 → 必须是两条独立序列，不能互相覆盖
+	store := NewStore()
+
+	store.Put(Sample{
+		Metric: "cpu",
+		Labels: map[string]string{"product_key": "uhost", "resource_id": "uhost-1"},
+		Value:  1,
+	})
+	store.Put(Sample{
+		Metric: "cpu",
+		Labels: map[string]string{"product_key": "uhost", "id": "uhost-1"},
+		Value:  2,
+	})
+
+	if got := len(store.GetAll()); got != 2 {
+		t.Fatalf("expected 2 distinct series, got %d", got)
+	}
+}
+
+func TestConvertToSamples_BuildsFinalLabels(t *testing.T) {
+	p := &Poller{staleMultiplier: 3, log: zap.NewNop().Sugar()}
+
+	item := config.ScrapeItem{
+		ProductKey:   "uhost",
+		LabelAliases: map[string]string{"AZ": "az", "resource_id": "id"},
+	}
+	resp := &client.QueryInstantResponse{
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric:         "cpu_usage",
+					ResourceId:     "uhost-1",
+					ResourceName:   "host-a",
+					ResourceRemark: "remark-a",
+					Results: []client.MetricResult{
+						{TagMap: map[string]string{"AZ": "cn-bj2-02"}, Timestamp: time.Now().Unix(), Value: 45.5},
+					},
+				},
+			},
+		},
+	}
+
+	samples := p.convertToSamples(item, "org-a", "cn-bj2", 60, resp)
+	if len(samples) != 1 {
+		t.Fatalf("expected 1 sample, got %d", len(samples))
+	}
+
+	want := map[string]string{
+		"product_key":     "uhost",
+		"id":              "uhost-1", // 内置 label 被别名改名
+		"region":          "cn-bj2",
+		"project_id":      "org-a",
+		"resource_name":   "host-a",
+		"resource_remark": "remark-a",
+		"az":              "cn-bj2-02", // 上游 TagMap key 被别名改名
+	}
+	got := samples[0].Labels
+	if len(got) != len(want) {
+		t.Fatalf("expected %d labels, got %d: %v", len(want), len(got), got)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("expected %s=%q, got %q", k, v, got[k])
+		}
+	}
+}
+
+func TestConvertToSamples_LabelCollisionIsDeterministic(t *testing.T) {
+	// 别名目标撞上另一个未被映射的上游 tag 时，结果必须稳定
+	p := &Poller{staleMultiplier: 3, log: zap.NewNop().Sugar()}
+	item := config.ScrapeItem{
+		ProductKey:   "uhost",
+		LabelAliases: map[string]string{"NodeGroupId": "AZ"},
+	}
+	resp := &client.QueryInstantResponse{
+		Data: client.QueryInstantData{
+			List: []client.MetricInfo{
+				{
+					Metric:     "cpu_usage",
+					ResourceId: "uhost-1",
+					Results: []client.MetricResult{
+						{TagMap: map[string]string{"AZ": "from-tag", "NodeGroupId": "from-nodegroup"}, Timestamp: time.Now().Unix(), Value: 1},
+					},
+				},
+			},
+		},
+	}
+
+	var first string
+	for i := range 50 {
+		got := p.convertToSamples(item, "org-a", "cn-bj2", 60, resp)[0].Labels["AZ"]
+		if i == 0 {
+			first = got
+			continue
+		}
+		if got != first {
+			t.Fatalf("expected stable value, got %q then %q", first, got)
+		}
+	}
+}
+
+// TestBuildLabels_BuiltinNamesMatchConfig 防止 poller 产出的内置 label
+// 与 config 用于校验别名冲突的保留名单脱节
+func TestBuildLabels_BuiltinNamesMatchConfig(t *testing.T) {
+	sample := Sample{
+		ProductKey:     "cvm",
+		ResourceId:     "uhost-123",
+		ResourceName:   "test-host",
+		ResourceRemark: "a remark",
+		Region:         "cn-bj2",
+		ProjectId:      "org-abc",
+	}
+
+	labels := buildLabels(sample, nil, nil)
+
+	if len(labels) != len(config.BuiltinLabelNames) {
+		t.Fatalf("expected %d built-in labels, got %d: %v", len(config.BuiltinLabelNames), len(labels), labels)
+	}
+	for _, name := range config.BuiltinLabelNames {
+		if _, ok := labels[name]; !ok {
+			t.Errorf("expected built-in label %q to be produced", name)
+		}
+	}
+}
+
+func TestSeriesKey_NoAmbiguity(t *testing.T) {
+	// 值里含分隔符时，不同 label 集合不能拼出同一个键
+	a := seriesKey("cpu", map[string]string{"a": "x/y=z"})
+	b := seriesKey("cpu", map[string]string{"a": "x", "y": "z"})
+	if a == b {
+		t.Fatalf("key collision: %q == %q", a, b)
+	}
+
+	c := seriesKey("cpu", map[string]string{"r": "prod/db=1"})
+	d := seriesKey("cpu", map[string]string{"r": "prod", "db": "1"})
+	if c == d {
+		t.Fatalf("key collision: %q == %q", c, d)
+	}
+}
+
+func TestReportUnmatchedAliases(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	p := &Poller{
+		log: zap.New(core).Sugar(),
+		scrapeItems: []config.ScrapeItem{{
+			ProductKey:   "uhost",
+			ProjectId:    "org-a",
+			Region:       "test03",
+			LabelAliases: map[string]string{"ucs:general_ParentResourceID": "parent_resource_id"},
+		}},
+		aliasReports: make(map[string]*aliasReport),
+	}
+	key := "uhost/org-a/test03"
+
+	// 上游实际返回的是点号，配置里写的是下划线（写错了）
+	p.noteLabels(key, map[string]struct{}{
+		"ucs:general.ParentResourceID": {},
+		"resource_id":                  {},
+	})
+	p.reportUnmatchedAliases(key)
+
+	entries := logs.All()
+	if len(entries) != 1 {
+		t.Fatalf("expected 1 warning, got %d: %v", len(entries), entries)
+	}
+	msg := entries[0].Message
+	// 告警必须同时给出：写错的源名 + 实际可用的 label 名
+	if !strings.Contains(msg, "ucs:general_ParentResourceID") {
+		t.Errorf("warning should name the unmatched source, got: %s", msg)
+	}
+	if !strings.Contains(msg, "ucs:general.ParentResourceID") {
+		t.Errorf("warning should list available label names, got: %s", msg)
+	}
+}
+
+func TestReportUnmatchedAliases_MatchedSourceIsSilent(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	p := &Poller{
+		log: zap.New(core).Sugar(),
+		scrapeItems: []config.ScrapeItem{{
+			ProductKey:   "uhost",
+			ProjectId:    "org-a",
+			Region:       "test03",
+			LabelAliases: map[string]string{"ucs:general.ParentResourceID": "parent_resource_id"},
+		}},
+		aliasReports: make(map[string]*aliasReport),
+	}
+	key := "uhost/org-a/test03"
+	p.noteLabels(key, map[string]struct{}{"ucs:general.ParentResourceID": {}})
+	p.reportUnmatchedAliases(key)
+
+	if n := len(logs.All()); n != 0 {
+		t.Errorf("expected no warning when alias matches, got %d", n)
+	}
+}
+
+func TestReportUnmatchedAliases_OnlyOnce(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	p := &Poller{
+		log: zap.New(core).Sugar(),
+		scrapeItems: []config.ScrapeItem{{
+			ProductKey:   "uhost",
+			ProjectId:    "org-a",
+			Region:       "test03",
+			LabelAliases: map[string]string{"typo_name": "x"},
+		}},
+		aliasReports: make(map[string]*aliasReport),
+	}
+	key := "uhost/org-a/test03"
+	p.noteLabels(key, map[string]struct{}{"resource_id": {}})
+	p.reportUnmatchedAliases(key)
+	p.reportUnmatchedAliases(key)
+	p.reportUnmatchedAliases(key)
+
+	if n := len(logs.All()); n != 1 {
+		t.Errorf("expected exactly 1 warning, got %d", n)
 	}
 }

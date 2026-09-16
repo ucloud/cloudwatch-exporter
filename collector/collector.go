@@ -37,31 +37,17 @@ func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
 		// 构建指标名
 		metricName := sample.Metric
 
-		// 构建标签：内置标签 + 上游 TagMap
-		labels := map[string]string{
-			"product_key": sample.ProductKey,
-			"resource_id": sample.ResourceId,
-			"region":      sample.Region,
-			"project_id":  sample.ProjectId,
-		}
-		if sample.ResourceName != "" {
-			labels["resource_name"] = sample.ResourceName
-		}
-		if sample.ResourceRemark != "" {
-			labels["resource_remark"] = sample.ResourceRemark
-		}
-		for k, v := range sample.TagMap {
-			labels[k] = v
-		}
+		// label 名与值已在写入 store 时定稿，这里只负责排序输出
+		labels := sample.Labels
 
 		labelKeys := make([]string, 0, len(labels))
-		labelValues := make([]string, 0, len(labels))
-		for k, v := range labels {
+		for k := range labels {
 			labelKeys = append(labelKeys, k)
-			labelValues = append(labelValues, v)
 		}
 		// 排序 label keys 确保同一指标名的 label 顺序一致（Prometheus 要求）
 		sort.Strings(labelKeys)
+
+		labelValues := make([]string, len(labelKeys))
 		for i, k := range labelKeys {
 			labelValues[i] = labels[k]
 		}
