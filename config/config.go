@@ -4,9 +4,35 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"sort"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
+
+// BuiltinLabelNames 内置 label 名（collector 固定输出），别名目标名不得与之冲突
+var BuiltinLabelNames = []string{
+	"product_key",
+	"resource_id",
+	"region",
+	"project_id",
+	"resource_name",
+	"resource_remark",
+}
+
+var builtinLabelNames = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(BuiltinLabelNames))
+	for _, name := range BuiltinLabelNames {
+		m[name] = struct{}{}
+	}
+	return m
+}()
+
+// labelNamePattern 合法 label 名（不限大小写，上游 key 原样透传，需照原样书写才能匹配）
+const labelNamePattern = `^[a-zA-Z_][a-zA-Z0-9_]*$`
+
+var labelNameRe = regexp.MustCompile(labelNamePattern)
 
 type Config struct {
 	Server     ServerConfig     `toml:"server"`
@@ -76,6 +102,9 @@ type ScrapeItem struct {
 	Tags          map[string][]string `toml:"tags"`
 	ProjectId     string              `toml:"project_id"`
 	Region        string              `toml:"region"`
+	// LabelAliases label 别名映射：源 label 名 -> 输出 label 名。
+	// 源名需与上游 TagMap 的 key 或内置 label 名完全一致（大小写敏感）。
+	LabelAliases map[string]string `toml:"label_aliases"`
 }
 
 // Load 从文件加载配置，应用默认值并校验
@@ -173,6 +202,49 @@ func (c *Config) Validate() error {
 		if len(item.Metrics) == 0 && !item.AllMetrics {
 			return fmt.Errorf("scrape[%d].metrics is required when all_metrics=false", i)
 		}
+		if err := validateLabelAliases(i, item.LabelAliases); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// validateLabelAliases 校验单个 scrape 的 label 别名映射
+func validateLabelAliases(idx int, aliases map[string]string) error {
+	if len(aliases) == 0 {
+		return nil
+	}
+
+	// 排序源名，保证报错信息稳定（map 遍历顺序随机）
+	sources := make([]string, 0, len(aliases))
+	for src := range aliases {
+		sources = append(sources, src)
+	}
+	sort.Strings(sources)
+
+	seen := make(map[string]string, len(aliases)) // 目标名 -> 首个源名
+	for _, src := range sources {
+		target := aliases[src]
+		// 源名只是查表用的键，需与上游 TagMap 的 key 完全一致即可，
+		// 不受 label 名规则约束（上游 key 可能含 -、.、/ 等字符）
+		if src == "" {
+			return fmt.Errorf("scrape[%d].label_aliases: source name must not be empty", idx)
+		}
+		if !labelNameRe.MatchString(target) {
+			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q must be a valid label name (%s)", idx, src, target, labelNamePattern)
+		}
+		// __ 前缀是 Prometheus 保留名，NewDesc 会拒绝，MustNewConstMetric 随即 panic 打挂进程
+		if strings.HasPrefix(target, "__") {
+			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q must not use the reserved \"__\" prefix", idx, src, target)
+		}
+		if _, ok := builtinLabelNames[target]; ok {
+			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q conflicts with built-in label", idx, src, target)
+		}
+		if firstSrc, ok := seen[target]; ok {
+			return fmt.Errorf("scrape[%d].label_aliases[%s]: duplicate target name %q (already used by %q)", idx, src, target, firstSrc)
+		}
+		seen[target] = src
 	}
 
 	return nil

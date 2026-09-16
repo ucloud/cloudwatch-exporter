@@ -33,9 +33,12 @@ func TestCollector_Collect(t *testing.T) {
 				ResourceName: "test-host",
 				Region:       "cn-bj2",
 				ProjectId:    "org-abc",
-				TagMap:       map[string]string{"az": "cn-bj2-02"},
-				Value:        45.5,
-				Timestamp:    now,
+				Labels: map[string]string{
+					"product_key": "cvm", "resource_id": "uhost-123", "resource_name": "test-host",
+					"region": "cn-bj2", "project_id": "org-abc", "az": "cn-bj2-02",
+				},
+				Value:     45.5,
+				Timestamp: now,
 			},
 			{
 				ProductKey: "cvm",
@@ -180,6 +183,7 @@ func TestCollector_MultipleResources(t *testing.T) {
 				ResourceId: "uhost-1",
 				Region:     "cn-bj2",
 				ProjectId:  "org-abc",
+				Labels:     map[string]string{"resource_id": "uhost-1"},
 				Value:      30.0,
 				Timestamp:  now,
 			},
@@ -189,6 +193,7 @@ func TestCollector_MultipleResources(t *testing.T) {
 				ResourceId: "uhost-2",
 				Region:     "cn-bj2",
 				ProjectId:  "org-abc",
+				Labels:     map[string]string{"resource_id": "uhost-2"},
 				Value:      50.0,
 				Timestamp:  now,
 			},
@@ -240,9 +245,12 @@ func TestCollector_RegionAndProjectIdLabels(t *testing.T) {
 				ResourceId: "uhost-123",
 				Region:     "cn-bj2",
 				ProjectId:  "org-abc",
-				TagMap:     map[string]string{"az": "cn-bj2-02"},
-				Value:      45.5,
-				Timestamp:  now,
+				Labels: map[string]string{
+					"product_key": "cvm", "resource_id": "uhost-123",
+					"region": "cn-bj2", "project_id": "org-abc", "az": "cn-bj2-02",
+				},
+				Value:     45.5,
+				Timestamp: now,
 			},
 		},
 	}
@@ -285,6 +293,7 @@ func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
 				ResourceId: "uhost-123",
 				Region:     "cn-bj2",
 				ProjectId:  "org-abc",
+				Labels:     map[string]string{"region": "cn-bj2", "project_id": "org-abc"},
 				Value:      45.5,
 				Timestamp:  now,
 			},
@@ -311,5 +320,44 @@ func TestCollector_EmptyRegionProjectIdOmitted(t *testing.T) {
 	}
 	if labelMap["project_id"] != "org-abc" {
 		t.Errorf("expected project_id=org-abc, got %q", labelMap["project_id"])
+	}
+}
+
+// TestCollector_RendersSampleLabelsVerbatim 验证 collector 只做直通输出，
+// label 名与值完全取自 Sample.Labels（定稿发生在写入侧）
+func TestCollector_RendersSampleLabelsVerbatim(t *testing.T) {
+	now := time.Now().Unix()
+	store := &mockStore{samples: []poller.Sample{{
+		Metric: "cpu_usage",
+		Labels: map[string]string{
+			"product_key": "cvm",
+			"id":          "uhost-123", // 内置 label 已被别名改名
+			"AZ":          "cn-bj2-02", // 上游 key 原样透传
+		},
+		Value:     45.5,
+		Timestamp: now,
+	}}}
+
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(NewUCloudCollector(store))
+
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatalf("Gather failed: %v", err)
+	}
+
+	labelMap := make(map[string]string)
+	for _, label := range mfs[0].GetMetric()[0].GetLabel() {
+		labelMap[label.GetName()] = label.GetValue()
+	}
+
+	want := map[string]string{"product_key": "cvm", "id": "uhost-123", "AZ": "cn-bj2-02"}
+	if len(labelMap) != len(want) {
+		t.Fatalf("expected %d labels, got %d: %v", len(want), len(labelMap), labelMap)
+	}
+	for k, v := range want {
+		if labelMap[k] != v {
+			t.Errorf("expected %s=%q, got %q", k, v, labelMap[k])
+		}
 	}
 }
