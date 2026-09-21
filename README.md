@@ -2,6 +2,10 @@
 
 UCloud CloudWatch 监控 Prometheus Exporter，用于采集 UCloud 云产品监控指标并暴露为 Prometheus 标准格式。
 
+#### 注意事项
+
+⚠️  **出于安全考虑，建议不要把exporter开放到公网。**
+
 ## 特性
 
 - **后台轮询 + 缓存架构**：定期从 CloudWatch 查询服务拉取瞬时值，缓存到内存，Prometheus 抓取时无需等待上游请求

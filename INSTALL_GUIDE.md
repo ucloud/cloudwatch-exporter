@@ -2,6 +2,10 @@
 
 通过CloudWatch API拉取云产品的监控指标，暴露为Prometheus标准格式，实现云产品监控数据与Prometheus生态的对接。
 
+#### 注意事项
+
+⚠️  **出于安全考虑，建议不要把exporter开放到公网。**
+
 ## 1. 解压
 
 ```bash
