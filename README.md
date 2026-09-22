@@ -6,19 +6,16 @@
 
 ⚠️  **出于安全考虑，建议不要把exporter开放到公网。**
 
-## 1. 解压
+## 1. 构建
+
+需要 Go 1.25 及以上版本，从源码构建 Linux amd64 静态二进制：
 
 ```bash
-tar -zxf cloudwatch-exporter-v1.0.0-linux-amd64.tar.gz
+make build
 ```
 
-解压后包含三个文件：
+产出 `bin/cloudwatch-exporter`（`CGO_ENABLED=0`，静态编译）。
 
-| 文件 | 说明 |
-|------|------|
-| `cloudwatch-exporter` | 二进制程序 |
-| `config.toml` | 配置文件 |
-| `INSTALL_GUIDE.md` | 安装指南 |
 
 ## 2. 配置
 
