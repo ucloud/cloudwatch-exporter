@@ -9,7 +9,7 @@
 ## 1. 解压
 
 ```bash
-tar -zxf cloudwatch-exporter-v1.0.2-linux-amd64.tar.gz
+tar -zxf cloudwatch-exporter-v1.0.3-linux-amd64.tar.gz
 ```
 
 解压后包含三个文件：
@@ -58,6 +58,8 @@ resource_ids  = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（all_resource_id
 all_resource_id = false                     # 自动获取该产品下所有资源时为 true，此时 resource_ids 可不填
 metrics      = ["uhost_cpu_used"]          # 指标名称列表（all_metrics=false 时必填）
 all_metrics  = false                       # 导出所有指标时为 true，此时 metrics 可不填
+# related_resources = ["ulbvserver", "eip"]  # 关联资源产品标识列表（可选）
+# label_aliases = { "source_resource_id" = "ulb_id" }   # label 别名（可选）
 ```
 
 > **获取凭证**：
@@ -120,6 +122,7 @@ export PRIVATE_KEY="your_private_key"
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
 | `stale_multiplier` | 否 | `3` | 过期倍数，超过 `采集间隔 × multiplier` 未更新则停止暴露 |
+| `sync_resources_interval_sec` | 否 | `600` | 资源清单与关联关系的同步周期（秒），默认 10 分钟 |
 
 #### 采集配置 ([[scrape]])
 
@@ -134,7 +137,26 @@ export PRIVATE_KEY="your_private_key"
 | `all_resource_id` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
 | `metrics` | 条件必填 | — | 指标名称列表，`all_metrics=false` 时必填 |
 | `all_metrics` | 否 | `false` | 设为 `true` 自动导出该产品所有支持指标，此时 `metrics` 可不填 |
-| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [README](README.md#label-别名) |
+| `related_resources` | 否 | — | 关联资源产品标识列表，如 `["ulbvserver", "eip"]`。配了会把源资源关联到的这些资源一并采集，并注入 `source_resource_id` / `source_resource_name` 标签；详见 [关联资源采集](#关联资源采集) |
+| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [label 别名](#label-别名) |
+
+### 关联资源采集
+
+在源产品的 `[[scrape]]` 里加如下配置：
+
+```toml
+related_resources = ["ulbvserver", "eip"]
+```
+
+关联资源的序列会带上 `source_resource_id` / `source_resource_name`（源资源 ID 与名字），两者都可用 `label_aliases` 改名。不配 `related_resources` 时行为不变，其余细节见随包 `config.toml` 注释。
+
+### label 别名
+
+```toml
+label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
+```
+
+源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名或 `source_resource_id` / `source_resource_name` 一致；目标名不能是内置 label，也不能以 `__` 开头。⚠️ 别照抄 `/metrics` 上的名字（`.` 会被转义成 `_`），写错会静默失效，启动约 30 秒后日志有 WARN 提示。
 
 ## 3. 启动
 
@@ -182,7 +204,13 @@ curl http://localhost:9105/metrics
 uhost_cpu_used{product_key="uhost",resource_id="uhost-xxx",resource_name="test-host",region="cn-bj2",project_id="org-xxxxxx"} 45.5 1720857600000
 ```
 
-指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](README.md#label-别名)。
+指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](#label-别名)。
+
+配了 `related_resources` 时，关联资源的序列会额外带 `source_resource_id` 和 `source_resource_name`：
+
+```
+eip_inbw2{product_key="eip",project_id="org-xxxxxx",region="cn-bj2",resource_id="eip-xxx",resource_name="EIP",source_resource_id="ulb-xxx",source_resource_name="生产环境负载均衡"} 347 1720857600000
+```
 
 ## 5. Prometheus 接入
 

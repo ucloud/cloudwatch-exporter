@@ -55,6 +55,8 @@ resource_ids  = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（all_resource_id
 all_resource_id = false                     # 自动获取该产品下所有资源时为 true，此时 resource_ids 可不填
 metrics      = ["uhost_cpu_used"]          # 指标名称列表（all_metrics=false 时必填）
 all_metrics  = false                       # 导出所有指标时为 true，此时 metrics 可不填
+# related_resources = ["ulbvserver", "eip"]  # 关联资源产品标识列表（可选）
+# label_aliases = { "source_resource_id" = "ulb_id" }   # label 别名（可选）
 ```
 
 > **获取凭证**：
@@ -117,6 +119,7 @@ export PRIVATE_KEY="your_private_key"
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
 | `stale_multiplier` | 否 | `3` | 过期倍数，超过 `采集间隔 × multiplier` 未更新则停止暴露 |
+| `sync_resources_interval_sec` | 否 | `600` | 资源清单与关联关系的同步周期（秒），默认 10 分钟 |
 
 #### 采集配置 ([[scrape]])
 
@@ -131,7 +134,46 @@ export PRIVATE_KEY="your_private_key"
 | `all_resource_id` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
 | `metrics` | 条件必填 | — | 指标名称列表，`all_metrics=false` 时必填 |
 | `all_metrics` | 否 | `false` | 设为 `true` 自动导出该产品所有支持指标，此时 `metrics` 可不填 |
-| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [README](README.md#label-别名) |
+| `related_resources` | 否 | — | 关联资源产品标识列表，如 `["ulbvserver", "eip"]`。配了会把源资源关联到的这些资源一并采集，并注入 `source_resource_id` / `source_resource_name` 标签；详见 [关联资源采集](#关联资源采集) |
+| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [label 别名](#label-别名) |
+
+### 关联资源采集
+用 `related_resources` 把关联产品的指标一并采集，并标注归属：
+
+```toml
+[[scrape]]
+project_id        = "org-xxxxxx"
+region            = "cn-bj2"
+product_key       = "ulb"
+all_resource_id   = true
+all_metrics       = true
+related_resources = ["ulbvserver", "eip"]
+```
+
+说明：
+
+- 关联资源取该产品的**全部指标**（自动获取），不需要另外配 `metrics`
+- 源资源范围沿用本 `[[scrape]]` 的 `resource_ids` / `all_resource_id`
+- 关联资源的序列会额外带上 `source_resource_id`（所属源资源 ID）和 `source_resource_name`（源资源名）两个标签，便于 `sum by (source_resource_id)` 按源资源聚合查看
+- 这两个标签也能用 `label_aliases` 改名，配置写在源 `[[scrape]]` 上：
+
+  ```toml
+  label_aliases = { "source_resource_id" = "ulb_id", "source_resource_name" = "ulb_name" }
+  ```
+
+### label 别名
+
+把 label 名改成你期望的名字，用于改名或归一化上游 `TagMap` 的 key：
+
+```toml
+label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
+```
+
+- 源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名（`product_key` / `resource_id` / `region` / `project_id` / `resource_name` / `resource_remark`）或关联资源派生出的 `source_resource_id` / `source_resource_name` 完全一致
+- 目标名不能是内置 label，也不能以 `__` 开头，否则启动报错
+- ⚠️ 不要照抄 `/metrics` 上看到的 label 名：Prometheus 输出时会转义（`.` 变成 `_`），显示的名字未必是上游真实的 key。源名写错时别名会**静默失效**，启动约 30 秒后日志里会有 WARN 告诉你哪个源名没匹配上，并列出本次实际用到的 label 名
+- 未列出的 label 原样保留
+- 给 `resource_id` / `region` / `project_id` 改名会让自带 Grafana 面板查不到数据，非必要不建议改
 
 ## 3. 启动
 
@@ -179,7 +221,13 @@ curl http://localhost:9105/metrics
 uhost_cpu_used{product_key="uhost",resource_id="uhost-xxx",resource_name="test-host",region="cn-bj2",project_id="org-xxxxxx"} 45.5 1720857600000
 ```
 
-指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](README.md#label-别名)。
+指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](#label-别名)。
+
+配了 `related_resources` 时，关联资源的序列会额外带 `source_resource_id` 和 `source_resource_name`：
+
+```
+eip_inbw2{product_key="eip",project_id="org-xxxxxx",region="cn-bj2",resource_id="eip-xxx",resource_name="EIP",source_resource_id="ulb-xxx",source_resource_name="生产环境负载均衡"} 347 1720857600000
+```
 
 ## 5. Prometheus 接入
 
