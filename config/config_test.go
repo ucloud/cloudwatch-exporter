@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -364,6 +365,60 @@ label_aliases = { az = "region" }
 `,
 			wantErr: `scrape[0].label_aliases[az]: target name "region" conflicts with built-in label`,
 		},
+		{
+			name: "related_resources self reference",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["ulb"]
+`,
+			wantErr: `scrape[0].related_resources: "ulb" must not equal product_key`,
+		},
+		{
+			name: "related_resources duplicate",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", "eip"]
+`,
+			wantErr: `scrape[0].related_resources: duplicate product key "eip"`,
+		},
+		{
+			name: "related_resources empty entry",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", ""]
+`,
+			wantErr: `scrape[0].related_resources: product key must not be empty`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -605,6 +660,191 @@ region = "cn-bj2"
 	}
 	if len(cfg.Scrape[0].ResourceIds) != 0 {
 		t.Errorf("expected empty resource_ids, got %v", cfg.Scrape[0].ResourceIds)
+	}
+}
+
+func TestLoad_RelatedResources(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["ulb_..."]
+
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["ulbserver", "eip"]
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	got := cfg.Scrape[0].RelatedResources
+	if len(got) != 2 || got[0] != "ulbserver" || got[1] != "eip" {
+		t.Errorf("expected related_resources [ulbserver eip], got %v", got)
+	}
+}
+
+func TestLoad_RelatedResources_Empty(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["ulb_..."]
+
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.Scrape[0].RelatedResources) != 0 {
+		t.Errorf("expected no related_resources, got %v", cfg.Scrape[0].RelatedResources)
+	}
+}
+
+// 产品类型兜底：product_key -> 数字类型
+func TestLoad_ProductTypes(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[product_types]
+ulb = 11
+nlb = 365
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+`
+
+	cfg, err := Load(createTempConfig(t, content))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if len(cfg.ProductTypes) != 2 {
+		t.Fatalf("expected 2 product types, got %v", cfg.ProductTypes)
+	}
+	if cfg.ProductTypes["ulb"] != 11 {
+		t.Errorf("expected ulb=11, got %d", cfg.ProductTypes["ulb"])
+	}
+	if cfg.ProductTypes["nlb"] != 365 {
+		t.Errorf("expected nlb=365, got %d", cfg.ProductTypes["nlb"])
+	}
+}
+
+// 不配 product_types 时应为空，且不影响加载
+func TestLoad_ProductTypes_Empty(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	cfg, err := Load(createTempConfig(t, content))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.ProductTypes) != 0 {
+		t.Errorf("expected no product types, got %v", cfg.ProductTypes)
+	}
+}
+
+// 产品类型兜底的校验：标识非空、类型为正整数
+func TestLoad_ProductTypes_ValidationErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		productType string
+		wantErr     string
+	}{
+		{
+			name:        "类型为 0",
+			productType: `ulb = 0`,
+			wantErr:     "product_types.ulb: product type must be a positive integer, got 0",
+		},
+		{
+			name:        "类型为负数",
+			productType: `ulb = -1`,
+			wantErr:     "product_types.ulb: product type must be a positive integer, got -1",
+		},
+		{
+			name:        "标识为空",
+			productType: `"" = 11`,
+			wantErr:     "product_types: product key must not be empty",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[product_types]
+` + tt.productType + `
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+			_, err := Load(createTempConfig(t, content))
+			if err == nil {
+				t.Fatal("expected a validation error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("expected error containing %q, got %q", tt.wantErr, err.Error())
+			}
+		})
 	}
 }
 

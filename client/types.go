@@ -60,6 +60,7 @@ type MetricResult struct {
 type MetricDef struct {
 	Metric      string
 	FrequencyMs int32
+	ProductType int64
 }
 
 // GetProductHighPrecisionMetricsRequest 高精度指标查询请求
@@ -97,6 +98,33 @@ type GetProductMetricsData struct {
 	UnitConfigs  []UnitConfig     `json:"UnitConfigs"`
 }
 
+// ListMonitorProductRequest 获取监控产品列表请求。
+//
+// 关联资源接口要的是数字资源类型（ResourceType），而「本身没有指标」的产品无法从
+// 指标列表反推类型（典型例子：ulb 在 CloudWatch 里只有 ulbserver 有指标），
+// 必须用产品列表拿 ProductKey -> ProductType 映射。
+type ListMonitorProductRequest struct {
+	request.CommonBase
+	ProjectId string `json:"ProjectId"`
+}
+
+type ListMonitorProductResponse struct {
+	response.CommonBase
+	Data GetProductListData `json:"Data"`
+}
+
+// GetProductListData 产品列表业务数据
+type GetProductListData struct {
+	Total int64         `json:"Total"`
+	List  []ProductItem `json:"List"`
+}
+
+// ProductItem 产品条目（只取用得到的字段）
+type ProductItem struct {
+	ProductType int64  `json:"ProductType"`
+	ProductKey  string `json:"ProductKey"`
+}
+
 // ListResourceRequest 获取产品下资源列表请求
 type ListResourceRequest struct {
 	request.CommonBase
@@ -120,6 +148,8 @@ type ListResourceData struct {
 
 type ResourceItem struct {
 	ResourceId string `json:"ResourceId"`
+	// Name 资源名（ListResource 返回）。关联资源指标用它给源资源补 source_resource_name。
+	Name string `json:"Name"`
 }
 
 type MetricListItem struct {
@@ -157,4 +187,39 @@ type ConversionRule struct {
 	ConversionFactor int    `json:"ConversionFactor"`
 	From             string `json:"From"`
 	To               string `json:"To"`
+}
+
+type DescribeRelatedResourcesRequest struct {
+	request.CommonBase
+	ProjectId           string   `json:"ProjectId,omitempty"`
+	ResourceType        int64    `json:"ResourceType"`
+	ResourceIds         []string `json:"ResourceIds,omitempty"`
+	RelatedResourceType int64    `json:"RelatedResourceType"`
+	Region              string   `json:"Region"`
+	Offset              int64    `json:"Offset"`
+	Limit               int64    `json:"Limit"`
+}
+
+type DescribeRelatedResourcesResponse struct {
+	response.CommonBase
+	TraceId string                       `json:"TraceId"`
+	Data    DescribeRelatedResourcesData `json:"Data"`
+}
+
+// DescribeRelatedResourcesData 关联资源业务数据
+type DescribeRelatedResourcesData struct {
+	Total int64                 `json:"Total"`
+	Infos []RelatedResourceInfo `json:"Infos"`
+}
+
+// RelatedResourceInfo 一条按源资源分组的关联资源条目
+type RelatedResourceInfo struct {
+	// ProjectId 项目 ID
+	ProjectId int64 `json:"ProjectId"`
+	// ResourceType 关联资源类型编号
+	ResourceType int64 `json:"ResourceType"`
+	// ResourceIds 该源资源关联到的资源 ID 列表（数组）
+	ResourceIds []string `json:"ResourceIds"`
+	// SourceResourceId 源资源 ID（如 ulb-xxx），跨页合并的依据
+	SourceResourceId string `json:"SourceResourceId"`
 }

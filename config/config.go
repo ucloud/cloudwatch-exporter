@@ -41,6 +41,11 @@ type Config struct {
 	Credential CredentialConfig `toml:"credential"`
 	Log        *LogOptions      `toml:"log"`
 	Scrape     []ScrapeItem     `toml:"scrape"`
+	// ProductTypes 产品类型的配置兜底：product_key -> 数字类型（如 ulb = 11）。
+	// 有些产品在库里是下线状态，ListMonitorProduct 不会返回它们（ulb 就是），
+	// 但关联资源接口要的是数字类型，所以需要一层兜底。
+	// 优先级：接口 > 本配置 > 代码内置（见 poller/builtin_product_types.go）。
+	ProductTypes map[string]int64 `toml:"product_types"`
 }
 
 type LogOptions struct {
@@ -102,6 +107,9 @@ type ScrapeItem struct {
 	Tags          map[string][]string `toml:"tags"`
 	ProjectId     string              `toml:"project_id"`
 	Region        string              `toml:"region"`
+	// RelatedResources 关联资源的产品标识列表，如 ["ulbserver", "eip"]。
+	// 非空时会把「源资源关联到的这些资源」一并采集（取关联产品的全部指标）。
+	RelatedResources []string `toml:"related_resources"`
 	// LabelAliases label 别名映射：源 label 名 -> 输出 label 名。
 	// 源名需与上游 TagMap 的 key 或内置 label 名完全一致（大小写敏感）。
 	LabelAliases map[string]string `toml:"label_aliases"`
@@ -205,8 +213,53 @@ func (c *Config) Validate() error {
 		if err := validateLabelAliases(i, item.LabelAliases); err != nil {
 			return err
 		}
+		if err := validateRelatedResources(i, item); err != nil {
+			return err
+		}
 	}
 
+	if err := validateProductTypes(c.ProductTypes); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// validateProductTypes 校验产品类型的配置兜底：标识非空、类型为正整数。
+// 排序后校验，保证报错信息稳定（map 遍历顺序随机）。
+func validateProductTypes(productTypes map[string]int64) error {
+	keys := make([]string, 0, len(productTypes))
+	for key := range productTypes {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" {
+			return fmt.Errorf("product_types: product key must not be empty")
+		}
+		if productTypes[key] <= 0 {
+			return fmt.Errorf("product_types.%s: product type must be a positive integer, got %d", key, productTypes[key])
+		}
+	}
+	return nil
+}
+
+// validateRelatedResources 校验关联资源配置
+func validateRelatedResources(idx int, item ScrapeItem) error {
+	seen := make(map[string]struct{}, len(item.RelatedResources))
+	for _, rp := range item.RelatedResources {
+		if rp == "" {
+			return fmt.Errorf("scrape[%d].related_resources: product key must not be empty", idx)
+		}
+		if rp == item.ProductKey {
+			return fmt.Errorf("scrape[%d].related_resources: %q must not equal product_key", idx, rp)
+		}
+		if _, ok := seen[rp]; ok {
+			return fmt.Errorf("scrape[%d].related_resources: duplicate product key %q", idx, rp)
+		}
+		seen[rp] = struct{}{}
+	}
 	return nil
 }
 

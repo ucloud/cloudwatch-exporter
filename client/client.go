@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -25,6 +26,15 @@ var queryInstantBatchTotal = prometheus.NewCounterVec(
 	[]string{"result"}, // "success" or "error"
 )
 
+// describeRelatedResourcesTotal 统计 DescribeRelatedResources API 调用次数
+var describeRelatedResourcesTotal = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "cloudwatch_describe_related_resources_total",
+		Help: "Total number of DescribeRelatedResources API calls (one per page).",
+	},
+	[]string{"result"}, // "success" or "error"
+)
+
 // Client 封装 UCloud SDK 的通用网关调用
 type Client struct {
 	client   *ucloud.Client
@@ -37,6 +47,7 @@ type Client struct {
 
 func init() {
 	prometheus.MustRegister(queryInstantBatchTotal)
+	prometheus.MustRegister(describeRelatedResourcesTotal)
 }
 
 // NewClient 构建客户端
@@ -58,7 +69,7 @@ func NewClient(endpoint, publicKey, privateKey string, timeoutMs int, log *zap.S
 	// 注入 zap 日志适配器，SDK 日志统一走项目 zap logger
 	client.SetLogger(&zapSdkLogger{sugar: log})
 
-		// 添加 x-api-lang 请求头
+	// 添加 x-api-lang 请求头
 	client.AddHttpRequestHandler(func(c *ucloud.Client, req *sdkhttp.HttpRequest) (*sdkhttp.HttpRequest, error) {
 		_ = req.SetHeader("X-Api-Lang", "zh_CN")
 		return req, nil
@@ -162,6 +173,38 @@ func (c *Client) GetProductHighPrecisionMetrics(ctx context.Context, productKey,
 	return extractMetricDefs(respBody.Data.List), nil
 }
 
+// ListMonitorProducts 获取监控产品列表，返回 ProductKey -> ProductType 映射。
+//
+// 关联资源接口的 ResourceType / RelatedResourceType 是数字类型编号，只能从产品
+// 元数据拿。不能用 GetProductMetrics 反推：产品可能「本身没有指标」（如 ulb，
+// 只有 ulbserver 有指标），那种情况下指标列表为空，反推不出类型。
+func (c *Client) ListMonitorProducts(ctx context.Context, projectId string) (map[string]int64, error) {
+	req := &ListMonitorProductRequest{ProjectId: projectId}
+	req.SetAction("ListMonitorProduct")
+	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
+
+	respBody := &ListMonitorProductResponse{}
+	err := c.client.InvokeAction("ListMonitorProduct", req, respBody)
+	if err != nil {
+		c.log.Errorf("[ERROR] ListMonitorProduct request failed: ProjectId=%s, err=%v", projectId, err)
+		return nil, fmt.Errorf("invoke action: %w", err)
+	}
+
+	if respBody.RetCode != 0 {
+		c.log.Errorf("[ERROR] ListMonitorProduct response error: ProjectId=%s, RetCode=%d, Message=%s",
+			projectId, respBody.RetCode, respBody.Message)
+		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
+	}
+
+	types := make(map[string]int64, len(respBody.Data.List))
+	for _, p := range respBody.Data.List {
+		if p.ProductKey != "" && p.ProductType > 0 {
+			types[p.ProductKey] = p.ProductType
+		}
+	}
+	return types, nil
+}
+
 // ListResource 获取产品下资源列表（单页）
 func (c *Client) ListResource(ctx context.Context, productKey, projectId, region string, limit, offset int) (*ListResourceResponse, error) {
 	req := &ListResourceRequest{
@@ -190,10 +233,10 @@ func (c *Client) ListResource(ctx context.Context, productKey, projectId, region
 	return respBody, nil
 }
 
-// ListAllResources 分页获取产品下所有资源 ID
-func (c *Client) ListAllResources(ctx context.Context, productKey, projectId, region string) ([]string, error) {
+// ListAllResources 分页获取产品下所有资源（含资源名）
+func (c *Client) ListAllResources(ctx context.Context, productKey, projectId, region string) ([]ResourceItem, error) {
 	const pageSize = 200
-	var allResourceIds []string
+	var allResources []ResourceItem
 	offset := 0
 
 	for {
@@ -204,7 +247,7 @@ func (c *Client) ListAllResources(ctx context.Context, productKey, projectId, re
 
 		for _, item := range resp.Data.List {
 			if item.ResourceId != "" {
-				allResourceIds = append(allResourceIds, item.ResourceId)
+				allResources = append(allResources, item)
 			}
 		}
 
@@ -214,7 +257,7 @@ func (c *Client) ListAllResources(ctx context.Context, productKey, projectId, re
 		}
 	}
 
-	return allResourceIds, nil
+	return allResources, nil
 }
 
 // extractMetricDefs 从 MetricListItem 列表中提取指标定义，过滤已删除的指标并去重
@@ -230,10 +273,130 @@ func extractMetricDefs(items []MetricListItem) []MetricDef {
 			metrics = append(metrics, MetricDef{
 				Metric:      item.Metric,
 				FrequencyMs: item.FrequencyMs,
+				ProductType: item.ProductType,
 			})
 		}
 	}
 	return metrics
+}
+
+// DescribeRelatedResources 查询关联资源（单页）
+//
+// resourceType / relatedResourceType 为数字资源类型编号，由 GetProductMetrics
+// 返回的 ProductType 推导；sourceResourceIds 为空表示该类型下全部源资源。
+func (c *Client) DescribeRelatedResources(ctx context.Context, req *DescribeRelatedResourcesRequest) (*DescribeRelatedResourcesResponse, error) {
+	req.SetAction("DescribeRelatedResources")
+	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
+
+	respBody := &DescribeRelatedResourcesResponse{}
+	err := c.client.InvokeAction("DescribeRelatedResources", req, respBody)
+	if err != nil {
+		describeRelatedResourcesTotal.WithLabelValues("error").Inc()
+		c.log.Errorf("[ERROR] DescribeRelatedResources request failed: ProjectId=%s, Region=%s, ResourceType=%d, RelatedResourceType=%d, Offset=%d, Limit=%d, err=%v",
+			req.ProjectId, req.Region, req.ResourceType, req.RelatedResourceType, req.Offset, req.Limit, err)
+		return nil, fmt.Errorf("invoke action: %w", err)
+	}
+
+	if respBody.RetCode != 0 {
+		describeRelatedResourcesTotal.WithLabelValues("error").Inc()
+		c.log.Errorf("[ERROR] DescribeRelatedResources response error: ProjectId=%s, Region=%s, RetCode=%d, Message=%s",
+			req.ProjectId, req.Region, respBody.RetCode, respBody.Message)
+		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
+	}
+	describeRelatedResourcesTotal.WithLabelValues("success").Inc()
+	return respBody, nil
+}
+
+// maxRelatedPages 分页上限，防御 Total 异常导致的死循环
+const maxRelatedPages = 10000
+
+// ListRelatedResources 分页拉取关联资源，并按源资源 ID 跨页合并。
+//
+// flameapi 的 Offset/Limit/Total 作用在「扁平化的关联资源条数」上，但 Infos 是按
+// 源资源分组返回的，且它只在页内按 SourceResourceId 归并（mergeRelatedResourceInfos），
+// 所以同一个源资源会被拆到相邻页，跨页合并必须由调用方完成——这正是本函数的作用。
+//
+// 返回：源资源 ID -> 关联资源 ID 列表（已排序、去重）。
+func (c *Client) ListRelatedResources(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
+	const pageSize int64 = 100
+
+	merged := make(map[string][]string)
+	seen := make(map[string]map[string]struct{})
+	var offset int64
+
+	for page := 0; ; page++ {
+		if page >= maxRelatedPages {
+			c.log.Warnf("DescribeRelatedResources 分页超过 %d 页，提前结束: ProjectId=%s, Region=%s, ResourceType=%d, RelatedResourceType=%d",
+				maxRelatedPages, projectId, region, resourceType, relatedResourceType)
+			break
+		}
+
+		resp, err := c.DescribeRelatedResources(ctx, &DescribeRelatedResourcesRequest{
+			ProjectId:           projectId,
+			Region:              region,
+			ResourceType:        resourceType,
+			ResourceIds:         sourceResourceIds,
+			RelatedResourceType: relatedResourceType,
+			Offset:              offset,
+			Limit:               pageSize,
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		infos := resp.Data.Infos
+		if len(infos) == 0 {
+			break
+		}
+
+		pageRelated := int64(0)
+		for _, info := range infos {
+			if info.SourceResourceId == "" {
+				continue
+			}
+			pageRelated += int64(len(info.ResourceIds))
+			set := seen[info.SourceResourceId]
+			if set == nil {
+				set = make(map[string]struct{})
+				seen[info.SourceResourceId] = set
+			}
+			for _, rid := range info.ResourceIds {
+				if rid == "" {
+					continue
+				}
+				if _, dup := set[rid]; dup {
+					continue
+				}
+				set[rid] = struct{}{}
+				merged[info.SourceResourceId] = append(merged[info.SourceResourceId], rid)
+			}
+		}
+
+		// 按本页实际返回的关联资源条数推进偏移，避免上游单页返回不足 Limit 时漏数据。
+		// 理论上 Infos 里每条都至少带一个 ResourceIds（上游只按真实关联关系建条目），
+		// 若出现全空页说明上游行为异常：此时按 1 推进保证不会原地死循环，并告警，
+		// 否则直接 break 会把后面所有页一起丢掉。
+		if pageRelated == 0 {
+			c.log.Warnf("DescribeRelatedResources 返回了非空但无关联资源的页，按 1 推进偏移: ProjectId=%s, Region=%s, ResourceType=%d, RelatedResourceType=%d, Offset=%d, Infos=%d",
+				projectId, region, resourceType, relatedResourceType, offset, len(infos))
+			pageRelated = 1
+		}
+		offset += pageRelated
+
+		if total := resp.Data.Total; total > 0 {
+			if offset >= total {
+				break
+			}
+		} else if pageRelated < pageSize {
+			break
+		}
+	}
+
+	// 排序保证结果确定（后续据此构建反向索引）
+	for src := range merged {
+		sort.Strings(merged[src])
+	}
+	return merged, nil
 }
 
 // zapSdkLogger 将 zap SugaredLogger 适配为 SDK 的 log.Logger 接口
@@ -254,23 +417,29 @@ func (z *zapSdkLogger) logf(level zapcore.Level, format string, args ...interfac
 	}
 }
 
-func (z *zapSdkLogger) Debug(args ...interface{})                   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Print(args ...interface{})                   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Info(args ...interface{})                    { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Warn(args ...interface{})                    { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Warning(args ...interface{})                 { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Error(args ...interface{})                   { z.log(zapcore.ErrorLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Panic(args ...interface{})                   { z.log(zapcore.PanicLevel, fmt.Sprint(args...)); panic(fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Fatal(args ...interface{})                   { z.log(zapcore.FatalLevel, fmt.Sprint(args...)) }
-func (z *zapSdkLogger) Debugf(f string, args ...interface{})        { z.logf(zapcore.DebugLevel, f, args...) }
-func (z *zapSdkLogger) Printf(f string, args ...interface{})        { z.logf(zapcore.DebugLevel, f, args...) }
-func (z *zapSdkLogger) Infof(f string, args ...interface{})         { z.logf(zapcore.DebugLevel, f, args...) }
-func (z *zapSdkLogger) Warnf(f string, args ...interface{})         { z.logf(zapcore.WarnLevel, f, args...) }
-func (z *zapSdkLogger) Warningf(f string, args ...interface{})      { z.logf(zapcore.WarnLevel, f, args...) }
-func (z *zapSdkLogger) Errorf(f string, args ...interface{})        { z.logf(zapcore.ErrorLevel, f, args...) }
-func (z *zapSdkLogger) Panicf(f string, args ...interface{})         { z.logf(zapcore.PanicLevel, f, args...); panic(fmt.Sprintf(f, args...)) }
-func (z *zapSdkLogger) Fatalf(f string, args ...interface{})         { z.logf(zapcore.FatalLevel, f, args...) }
-func (z *zapSdkLogger) SetOutput(w io.Writer)                        { /* zap 统一管理输出 */ }
-func (z *zapSdkLogger) SetFormatter(_ sdklog.Formatter)              { /* zap 统一管理格式 */ }
-func (z *zapSdkLogger) SetLevel(_ sdklog.Level)                      { /* 级别由 zap 配置决定 */ }
-func (z *zapSdkLogger) GetLevel() sdklog.Level                       { return sdklog.DebugLevel }
+func (z *zapSdkLogger) Debug(args ...interface{})   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Print(args ...interface{})   { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Info(args ...interface{})    { z.log(zapcore.DebugLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Warn(args ...interface{})    { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Warning(args ...interface{}) { z.log(zapcore.WarnLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Error(args ...interface{})   { z.log(zapcore.ErrorLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Panic(args ...interface{}) {
+	z.log(zapcore.PanicLevel, fmt.Sprint(args...))
+	panic(fmt.Sprint(args...))
+}
+func (z *zapSdkLogger) Fatal(args ...interface{})              { z.log(zapcore.FatalLevel, fmt.Sprint(args...)) }
+func (z *zapSdkLogger) Debugf(f string, args ...interface{})   { z.logf(zapcore.DebugLevel, f, args...) }
+func (z *zapSdkLogger) Printf(f string, args ...interface{})   { z.logf(zapcore.DebugLevel, f, args...) }
+func (z *zapSdkLogger) Infof(f string, args ...interface{})    { z.logf(zapcore.DebugLevel, f, args...) }
+func (z *zapSdkLogger) Warnf(f string, args ...interface{})    { z.logf(zapcore.WarnLevel, f, args...) }
+func (z *zapSdkLogger) Warningf(f string, args ...interface{}) { z.logf(zapcore.WarnLevel, f, args...) }
+func (z *zapSdkLogger) Errorf(f string, args ...interface{})   { z.logf(zapcore.ErrorLevel, f, args...) }
+func (z *zapSdkLogger) Panicf(f string, args ...interface{}) {
+	z.logf(zapcore.PanicLevel, f, args...)
+	panic(fmt.Sprintf(f, args...))
+}
+func (z *zapSdkLogger) Fatalf(f string, args ...interface{}) { z.logf(zapcore.FatalLevel, f, args...) }
+func (z *zapSdkLogger) SetOutput(w io.Writer)                { /* zap 统一管理输出 */ }
+func (z *zapSdkLogger) SetFormatter(_ sdklog.Formatter)      { /* zap 统一管理格式 */ }
+func (z *zapSdkLogger) SetLevel(_ sdklog.Level)              { /* 级别由 zap 配置决定 */ }
+func (z *zapSdkLogger) GetLevel() sdklog.Level               { return sdklog.DebugLevel }
