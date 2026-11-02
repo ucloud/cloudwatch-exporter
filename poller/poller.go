@@ -17,24 +17,17 @@ import (
 // Client 定义客户端接口（便于测试）
 type Client interface {
 	QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
-	GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
-	GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	GetProductMetrics(ctx context.Context, productKey string) ([]client.MetricDef, error)
+	GetProductHighPrecisionMetrics(ctx context.Context, productKey string) ([]client.MetricDef, error)
 	ListAllResources(ctx context.Context, productKey, projectId, region string) ([]client.ResourceItem, error)
-	// ListMonitorProducts 获取 ProductKey -> ProductType 映射（关联资源的数字类型来源）
-	ListMonitorProducts(ctx context.Context, projectId string) (map[string]int64, error)
-	// ListRelatedResources 分页拉取关联资源并按源资源 ID 跨页合并（见 client.ListRelatedResources）
+	// ListMonitorProducts 获取 ProductKey -> ProductType 映射
+	ListMonitorProducts(ctx context.Context) (map[string]int64, error)
+	// ListRelatedResources 分页拉取关联资源，按源资源 ID 跨页合并
 	ListRelatedResources(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error)
 }
 
-// relatedSourceLabel 关联资源指标上标注「它属于哪个源资源」的 label 名
-const relatedSourceLabel = "source_resource_id"
-
-// relatedSourceNameLabel 关联资源指标上标注「源资源叫什么名字」的 label 名。
-// 资源名来自资源清单接口（ListResource 的 Name 字段）；拿不到时该 label 不出现。
-const relatedSourceNameLabel = "source_resource_name"
-
-// relatedTarget 由 [[scrape]].related_resources 派生出的关联资源采集目标。
-// 同一个（关联产品, 项目, 地域）只生成一个目标，多个源产品关联到同一产品时合并到这里。
+// relatedTarget 关联资源采集目标，由 [[scrape]].related_resources 派生。
+// 同一个（关联产品, 项目, 地域）对应一个目标。
 type relatedTarget struct {
 	relatedProductKey string
 	item              config.ScrapeItem   // 派生 item：ProductKey=关联产品，AllMetrics=true
@@ -44,8 +37,7 @@ type relatedTarget struct {
 // pollTarget 轮询目标：普通 scrape item，或关联资源派生 item
 type pollTarget struct {
 	item config.ScrapeItem
-	// relatedSourceKey 非空表示这是关联资源采集，值为「关联产品/项目/地域」，
-	// 用于取关系缓存、以及给样本注入 source_resource_id
+	// relatedSourceKey 非空表示这是关联资源采集，值为「关联产品/项目/地域」
 	relatedSourceKey string
 }
 
@@ -116,20 +108,17 @@ type Poller struct {
 	reportedMissingIds map[string]string
 }
 
-// aliasReport 记录某个 scrape 已出现过的 label 名，用于在首轮采集后
-// 报告匹配不到任何 label 的别名源（源名写错是静默失效的，不报出来用户无从发现）
+// aliasReport 记录某个 scrape 已出现过的 label 名，用于报告匹配不到任何 label 的别名源
 type aliasReport struct {
 	seen     map[string]struct{}
 	reported bool
 }
 
-// aliasReportDelay 首轮采集后等待多久再检查别名匹配情况（留出各分组第一批响应到达的时间）
+// aliasReportDelay 首轮采集后等待多久再检查别名匹配情况
 const aliasReportDelay = 30 * time.Second
 
 // NewPoller 创建轮询器。
-//
-// productTypes 是配置文件里的产品类型兜底映射（product_key -> 数字类型），
-// 可为 nil；解析优先级：接口 > 配置 > 代码内置。
+// productTypes 是配置里的产品类型兜底映射（product_key -> 数字类型），可为 nil。
 func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleMultiplier, concurrency, syncResourcesIntervalSec int, productTypes map[string]int64, log *zap.SugaredLogger) *Poller {
 	p := &Poller{
 		client:                   cli,
@@ -148,9 +137,9 @@ func NewPoller(cli Client, store *Store, scrapeItems []config.ScrapeItem, staleM
 	return p
 }
 
-// initCaches 初始化四组缓存。NewPoller 与测试共用，避免构造点各自维护缓存字段。
+// initCaches 初始化四组缓存（NewPoller 与测试共用）
 func (p *Poller) initCaches() {
-	p.products = newProductCache(p.client, p.log, p.configuredProductTypes)
+	p.products = newProductCache(p.client, p.log)
 	p.metrics = newMetricCache(p.client, p.log)
 	p.resources = newResourceCache()
 	p.related = newRelatedCache()
@@ -230,14 +219,7 @@ func (p *Poller) Start(ctx context.Context) {
 	}()
 }
 
-// syncResources 同步资源缓存。
-//
-// 需要资源清单的有两类 scrape item：
-//  1. all_resource_id=true：采集本身要用资源 ID 列表
-//  2. 配了 related_resources：关联资源序列要标注源资源名（source_resource_name），
-//     并且显式写的 resource_ids 需要校验合法性
-//
-// 两类都没有时不发任何请求，保持与不配关联资源时完全一致的行为。
+// syncResources 同步资源缓存，供 all_resource_id 采集与关联资源标注源资源名使用。
 func (p *Poller) syncResources(ctx context.Context) {
 	// 收集需要同步的唯一 (productKey, projectId, region) 组合
 	type syncKey struct {
@@ -286,15 +268,7 @@ func needResourceList(item config.ScrapeItem) bool {
 }
 
 // checkConfiguredResourceIds 校验显式配置的 resource_ids 是否真实存在。
-//
-// 配错的 ID 不会报错，只会静默查不到数据（表现为该资源没有序列），排查起来很费劲，
-// 所以在同步资源清单时提前比对一遍，把不存在的 ID 直接报出来。
-//
-// 只在拿到该（产品, 项目, 地域）的资源清单时才比对；清单没同步成功时跳过，
-// 避免把「接口失败」误报成「ID 非法」。
-//
-// 同一份缺失清单只报一次：sync_resources_interval_sec 默认 10 分钟一次，
-// 每轮都报会刷屏。缺失集合发生变化时（新增了不存在的 ID、或资源被创建出来）会重新报。
+// 只在拿到该（产品, 项目, 地域）的资源清单时才比对；同一份缺失清单只报一次。
 func (p *Poller) checkConfiguredResourceIds() {
 	for _, item := range p.scrapeItems {
 		if len(item.ResourceIds) == 0 {
@@ -363,9 +337,7 @@ func buildRelatedTargets(items []config.ScrapeItem) []relatedTarget {
 				i = len(targets) - 1
 				idx[key] = i
 			}
-			// 关联资源沿用源 scrape 的 label_aliases：关联资源的样本也是这次采集的输出，
-			// 客户改的别名（包括给 source_resource_id 改名）应当一致生效。
-			// 多个源合并到同一目标时按键「先到先得」，冲突由 warnRelatedAliasConflicts 提示。
+			// 关联资源沿用源 scrape 的 label_aliases，多个源合并时「先到先得」
 			targets[i].item.LabelAliases = mergeAliases(targets[i].item.LabelAliases, item.LabelAliases)
 			targets[i].sources = append(targets[i].sources, item)
 		}
@@ -373,7 +345,7 @@ func buildRelatedTargets(items []config.ScrapeItem) []relatedTarget {
 	return targets
 }
 
-// mergeAliases 合并别名映射：已存在的键保留先到的（配置顺序在前的源优先）
+// mergeAliases 合并别名映射，源名和目标名都是「先到先得」
 func mergeAliases(dst, src map[string]string) map[string]string {
 	if len(src) == 0 {
 		return dst
@@ -381,17 +353,33 @@ func mergeAliases(dst, src map[string]string) map[string]string {
 	if dst == nil {
 		dst = make(map[string]string, len(src))
 	}
-	for k, v := range src {
-		if _, ok := dst[k]; !ok {
-			dst[k] = v
+
+	// 已经被占用的目标名（含之前合并进来的）
+	taken := make(map[string]struct{}, len(dst))
+	for _, target := range dst {
+		taken[target] = struct{}{}
+	}
+
+	names := make([]string, 0, len(src))
+	for name := range src {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		if _, ok := dst[name]; ok {
+			continue // 源名已存在
 		}
+		if _, ok := taken[src[name]]; ok {
+			continue // 目标名已被占用
+		}
+		dst[name] = src[name]
+		taken[src[name]] = struct{}{}
 	}
 	return dst
 }
 
-// warnRelatedOverlap 提示「同一产品既被普通采集又被当作关联资源采集」。
-// 这种配置本身能跑，但同一资源会产生两组 label 不同的序列（关联采集的那组多一个
-// source_resource_id），容易让人误以为指标重复，启动时提示一次。
+// warnRelatedOverlap 提示「同一产品既被普通采集又被当作关联资源采集」
 func (p *Poller) warnRelatedOverlap() {
 	if len(p.relatedTargets) == 0 {
 		return
@@ -405,17 +393,16 @@ func (p *Poller) warnRelatedOverlap() {
 		if _, ok := normal[key]; ok {
 			p.log.Warnf("related_resources: 关联产品 %s（project=%s, region=%s）已有独立的 [[scrape]] 配置，"+
 				"同一资源会产生两组序列（关联采集的那组多一个 %s label），建议二选一",
-				t.relatedProductKey, t.item.ProjectId, t.item.Region, relatedSourceLabel)
+				t.relatedProductKey, t.item.ProjectId, t.item.Region, config.DerivedSourceResourceIDLabel)
 		}
 	}
 }
 
-// warnRelatedAliasConflicts 提示「多个源把归属 label 改成了不同名字」。
-// 合并后的目标只能有一个 label 名（按键先到先得，即配置顺序在前的源优先），
-// 其余源的改名不会生效，这里在启动时说明清楚，避免静默失效。
+// warnRelatedAliasConflicts 提示「多个源把归属 label 改成了不同名字」，
+// 合并后的目标只能有一个 label 名（先到先得）。
 func (p *Poller) warnRelatedAliasConflicts() {
-	for _, label := range []string{relatedSourceLabel, relatedSourceNameLabel} {
-		for _, t := range p.relatedTargets {
+	for _, t := range p.relatedTargets {
+		for _, label := range []string{config.DerivedSourceResourceIDLabel, config.DerivedSourceResourceNameLabel} {
 			firstName, firstSrc := "", ""
 			for _, src := range t.sources {
 				name, ok := src.LabelAliases[label]
@@ -436,41 +423,8 @@ func (p *Poller) warnRelatedAliasConflicts() {
 	}
 }
 
-// aliasedLabel 取 label 的别名；没配别名或别名为空时返回原名。
-// 关联资源注入的 label（source_resource_id / source_resource_name）走这里改名，
-// 与上游 TagMap 的 label 共用同一套 label_aliases 配置。
-func aliasedLabel(item config.ScrapeItem, label string) string {
-	if alias, ok := item.LabelAliases[label]; ok && alias != "" {
-		return alias
-	}
-	return label
-}
-
-// relatedProjectIds 收集关联资源涉及的所有 projectId（去重并排序，保证调用顺序稳定）
-func (p *Poller) relatedProjectIds() []string {
-	seen := make(map[string]struct{})
-	for _, t := range p.relatedTargets {
-		if t.item.ProjectId != "" {
-			seen[t.item.ProjectId] = struct{}{}
-		}
-		for _, src := range t.sources {
-			if src.ProjectId != "" {
-				seen[src.ProjectId] = struct{}{}
-			}
-		}
-	}
-	ids := make([]string, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-// sourceResourceIdsFor 取源资源 ID 列表。
-// 显式配置 resource_ids 时直接用；all_resource_id 时用资源缓存。
-// 返回 false 表示源资源列表尚未同步出来，调用方应跳过而不是退化成「查询全部」。
-// 注意：返回空列表是合法结果（该源产品下确实没有资源），调用方不应把它当成「全部」。
+// sourceResourceIdsFor 取源资源 ID 列表：显式配置的 resource_ids，或 all_resource_id 下的资源缓存。
+// 第二个返回值表示源资源列表是否已同步出来；返回空列表是合法结果。
 func (p *Poller) sourceResourceIdsFor(src config.ScrapeItem) ([]string, bool) {
 	if len(src.ResourceIds) > 0 {
 		return src.ResourceIds, true
@@ -478,24 +432,20 @@ func (p *Poller) sourceResourceIdsFor(src config.ScrapeItem) ([]string, bool) {
 	return p.resources.ids(src.ProductKey, src.ProjectId, src.Region)
 }
 
-// syncRelatedResources 同步关联资源关系缓存。
-//
-// 对每个关联目标：解析源/关联产品的数字类型，分页拉取关联资源（client 侧已按源资源
-// 跨页合并），合并该目标下所有源产品的结果，最后整体替换缓存。
-// 任一步失败则保留上一份缓存，避免把已有关联资源的序列清空。
+// syncRelatedResources 同步关联资源关系缓存：解析数字类型、分页拉取关联资源、
+// 合并同一目标下的多个源产品，最后整体替换缓存（任一步失败保留上一份）。
 func (p *Poller) syncRelatedResources(ctx context.Context) {
 	if len(p.relatedTargets) == 0 {
 		return
 	}
 
-	// 先刷新产品元数据：关联资源接口要数字类型，而源产品可能本身没有指标，
-	// 只能从产品列表拿 ProductKey -> ProductType
-	p.products.refresh(ctx, p.relatedProjectIds())
+	// 刷新产品元数据，拿到 ProductKey -> ProductType
+	p.products.refresh(ctx, p.configuredProductTypes)
 
 	for _, t := range p.relatedTargets {
 		key := relatedSourceKey(t.relatedProductKey, t.item.ProjectId, t.item.Region)
 
-		relatedType, err := p.products.typeFor(ctx, t.relatedProductKey, t.item.ProjectId)
+		relatedType, err := p.products.typeFor(t.relatedProductKey)
 		if err != nil {
 			p.log.Errorf(" related resources: %v (target=%s/%s/%s), keep previous cache",
 				err, t.relatedProductKey, t.item.ProjectId, t.item.Region)
@@ -507,7 +457,7 @@ func (p *Poller) syncRelatedResources(ctx context.Context) {
 		failed := false
 
 		for _, src := range t.sources {
-			srcType, err := p.products.typeFor(ctx, src.ProductKey, src.ProjectId)
+			srcType, err := p.products.typeFor(src.ProductKey)
 			if err != nil {
 				p.log.Errorf(" related resources: %v (source=%s), keep previous cache", err, src.ProductKey)
 				failed = true
@@ -521,7 +471,7 @@ func (p *Poller) syncRelatedResources(ctx context.Context) {
 				break
 			}
 			if len(sourceIds) == 0 {
-				// 该源产品下确实没有资源：不要调用接口（不传 ResourceIds 会被上游当成「全部」）
+				// 该源产品下没有资源，跳过
 				p.log.Debugf(" related resources: 源产品 %s 下无资源，跳过: project=%s, region=%s",
 					src.ProductKey, src.ProjectId, src.Region)
 				continue
@@ -585,7 +535,7 @@ func (p *Poller) startTargetLoops(ctx context.Context, target pollTarget, workCh
 // resolveFrequencyGroups 获取指标上报频率并分组
 func (p *Poller) resolveFrequencyGroups(ctx context.Context, item config.ScrapeItem) []frequencyGroup {
 	// 1. 取指标定义（普通 + 高精度合并，走指标缓存）
-	metricDefs, err := p.metrics.get(ctx, item.ProductKey, item.ProjectId)
+	metricDefs, err := p.metrics.get(ctx, item.ProductKey)
 	if err != nil {
 		p.log.Errorf(" fetch metrics for %s failed: %v, fallback to 60s default", item.ProductKey, err)
 		return p.fallbackFrequencyGroups(item)
@@ -823,18 +773,14 @@ func rawLabels(sample Sample, tagMap map[string]string) map[string]string {
 	if sample.ResourceRemark != "" {
 		raw["resource_remark"] = sample.ResourceRemark
 	}
-	// 上游 TagMap 的 key 原样使用，与内置 label 同名时以 TagMap 为准（保持既有语义）
+	// 上游 TagMap 的 key 原样使用，与内置 label 同名时以 TagMap 为准
 	maps.Copy(raw, tagMap)
 
 	return raw
 }
 
-// buildLabels 构建样本的最终 label 集合：内置 label + 上游 TagMap，再应用别名映射。
-// label 名原样透传、不做大小写转换；需要归一化时由别名配置承担。
-// 结果在写入 store 时定稿，使 store 的序列身份与对外暴露的身份保持一致。
-func buildLabels(sample Sample, tagMap, aliases map[string]string) map[string]string {
-	raw := rawLabels(sample, tagMap)
-
+// buildLabels 应用别名映射，返回最终的 label 集合（label 名原样透传，不做大小写转换）
+func buildLabels(raw, aliases map[string]string) map[string]string {
 	if len(aliases) == 0 {
 		return raw
 	}
@@ -863,8 +809,7 @@ func scrapeKey(productKey, projectId, region string) string {
 	return productKey + "/" + projectId + "/" + region
 }
 
-// noteLabels 累积某个 scrape 出现过的 label 名；第一次累积时安排一次别名匹配检查。
-// 延迟到首轮采集之后再查，避免各分组响应到达先后造成的误报。
+// noteLabels 累积某个 scrape 出现过的 label 名；第一次累积时安排一次别名匹配检查
 func (p *Poller) noteLabels(key string, names map[string]struct{}) {
 	p.aliasMu.Lock()
 	defer p.aliasMu.Unlock()
@@ -883,10 +828,8 @@ func (p *Poller) noteLabels(key string, names map[string]struct{}) {
 	}
 }
 
-// reportUnmatchedAliases 报告匹配不到任何 label 的别名源，并列出实际可用的 label 名。
-// 源名写错时别名会静默失效，这个告警是用户发现写错的唯一途径（尤其是上游 key 含
-// `.`、`-` 等字符时，`/metrics` 上显示的是转义后的名字，照着抄会抄错）。
-// 每个 scrape 只报告一次。
+// reportUnmatchedAliases 报告匹配不到任何 label 的别名源，并列出实际可用的 label 名
+// （每个 scrape 只报告一次）。
 func (p *Poller) reportUnmatchedAliases(key string) {
 	p.aliasMu.Lock()
 	rep := p.aliasReports[key]
@@ -947,42 +890,32 @@ func (p *Poller) convertToSamples(target pollTarget, projectId, region string, i
 				Timestamp:      result.Timestamp,
 				StaleAt:        staleAt,
 			}
-			sample.Labels = buildLabels(sample, result.TagMap, item.LabelAliases)
+			// 先把所有 label 凑齐（内置 + 上游 TagMap + 关联资源注入），再统一过别名表
+			raw := rawLabels(sample, result.TagMap)
 			if target.relatedSourceKey != "" {
-				// 关联资源指标：标注它属于哪个源资源（如 eip 属于哪个 ulb）。
-				// 查不到归属时不写这个 label，而不是写空串：Prometheus 里 label="" 等价于
-				// 没有该 label，写空串会让「普通采集」和「关联采集」对同一资源产生两条
-				// 内部键不同、对外身份相同的序列，最终变成重复样本。
+				// 关联资源指标：标注它属于哪个源资源；查不到归属时不写这个 label
 				if src := p.related.sourceOf(target.relatedSourceKey, metricInfo.ResourceId); src != "" {
-					// 这个 label 是在 buildLabels 之后注入的，别名不会自动作用到它，
-					// 所以这里手动查一次 label_aliases，让它和上游 TagMap 的 label 一样可改名。
-					sample.Labels[aliasedLabel(item, relatedSourceLabel)] = src
-					// 记「源名」而不是改名后的名字：别名诊断比对的就是源名，
-					// 记源名才能让 reportUnmatchedAliases 正确判定该别名已生效。
-					seenNames[relatedSourceLabel] = struct{}{}
-
-					// 源资源名：来自资源清单缓存。只有源 scrape 配了 all_resource_id=true
-					// 才会同步资源清单，才拿得到名字；拿不到就不写这个 label（而不是写空串，
-					// 理由同上面 source_resource_id 的注释）。
+					raw[config.DerivedSourceResourceIDLabel] = src
 					if srcName, ok := p.resources.name(src); ok {
-						sample.Labels[aliasedLabel(item, relatedSourceNameLabel)] = srcName
+						raw[config.DerivedSourceResourceNameLabel] = srcName
 					}
-					seenNames[relatedSourceNameLabel] = struct{}{}
+					// 记源名（别名诊断比对的就是源名）
+					seenNames[config.DerivedSourceResourceIDLabel] = struct{}{}
+					seenNames[config.DerivedSourceResourceNameLabel] = struct{}{}
 				}
 			} else if len(item.RelatedResources) > 0 {
-				// 本 scrape 派生出的关联资源会带上归属 label（名字可能被别名改掉），
-				// 先登记源名，避免别名诊断误报「source_resource_id 未匹配到任何 label」
-				seenNames[relatedSourceLabel] = struct{}{}
-				seenNames[relatedSourceNameLabel] = struct{}{}
+				// 本 scrape 的别名会被派生目标继承，先登记源名避免诊断误报
+				seenNames[config.DerivedSourceResourceIDLabel] = struct{}{}
+				seenNames[config.DerivedSourceResourceNameLabel] = struct{}{}
 			}
+			sample.Labels = buildLabels(raw, item.LabelAliases)
 			for name := range result.TagMap {
 				seenNames[name] = struct{}{}
 			}
 			samples = append(samples, sample)
 		}
 	}
-	// 关联资源目标用独立的 key 记录 label 名：否则会和「同产品同项目地域的普通采集」
-	// 撞在同一个 key 上，把两边的 label 名混在一起，影响原有别名诊断
+	// 关联资源目标用独立的 key 记录 label 名，避免与普通采集混淆
 	reportKey := scrapeKey(item.ProductKey, projectId, region)
 	if target.relatedSourceKey != "" {
 		reportKey = "related:" + reportKey

@@ -20,16 +20,16 @@ import (
 // mockClient 模拟客户端
 type mockClient struct {
 	queryInstantFunc                   func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error)
-	getProductMetricsFunc              func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
-	getProductHighPrecisionMetricsFunc func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error)
+	getProductMetricsFunc              func(ctx context.Context, productKey string) ([]client.MetricDef, error)
+	getProductHighPrecisionMetricsFunc func(ctx context.Context, productKey string) ([]client.MetricDef, error)
 	listAllResourcesFunc               func(ctx context.Context, productKey, projectId, region string) ([]client.ResourceItem, error)
-	listMonitorProductsFunc            func(ctx context.Context, projectId string) (map[string]int64, error)
+	listMonitorProductsFunc            func(ctx context.Context) (map[string]int64, error)
 	listRelatedResourcesFunc           func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error)
 }
 
-func (m *mockClient) ListMonitorProducts(ctx context.Context, projectId string) (map[string]int64, error) {
+func (m *mockClient) ListMonitorProducts(ctx context.Context) (map[string]int64, error) {
 	if m.listMonitorProductsFunc != nil {
-		return m.listMonitorProductsFunc(ctx, projectId)
+		return m.listMonitorProductsFunc(ctx)
 	}
 	return nil, nil
 }
@@ -48,16 +48,16 @@ func (m *mockClient) QueryInstant(ctx context.Context, productKey, projectId, re
 	return &client.QueryInstantResponse{}, nil
 }
 
-func (m *mockClient) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+func (m *mockClient) GetProductMetrics(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 	if m.getProductMetricsFunc != nil {
-		return m.getProductMetricsFunc(ctx, productKey, projectId)
+		return m.getProductMetricsFunc(ctx, productKey)
 	}
 	return []client.MetricDef{}, nil
 }
 
-func (m *mockClient) GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+func (m *mockClient) GetProductHighPrecisionMetrics(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 	if m.getProductHighPrecisionMetricsFunc != nil {
-		return m.getProductHighPrecisionMetricsFunc(ctx, productKey, projectId)
+		return m.getProductHighPrecisionMetricsFunc(ctx, productKey)
 	}
 	return []client.MetricDef{}, nil
 }
@@ -479,7 +479,7 @@ func TestStore_Prune(t *testing.T) {
 
 func TestPoller_AllMetrics(t *testing.T) {
 	// 模拟 GetProductMetrics 返回所有指标（含频率）
-	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+	mockGetProductMetrics := func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 		return []client.MetricDef{
 			{Metric: "cpu_usage", FrequencyMs: 60000},
 			{Metric: "mem_usage", FrequencyMs: 60000},
@@ -569,7 +569,7 @@ func TestPoller_AllMetrics(t *testing.T) {
 }
 
 func TestResolveFrequencyGroups(t *testing.T) {
-	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+	mockGetProductMetrics := func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 		return []client.MetricDef{
 			{Metric: "cpu_usage", FrequencyMs: 60000},
 			{Metric: "mem_usage", FrequencyMs: 60000},
@@ -620,7 +620,7 @@ func TestResolveFrequencyGroups(t *testing.T) {
 }
 
 func TestResolveFrequencyGroups_ExplicitMetrics(t *testing.T) {
-	mockGetProductMetrics := func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+	mockGetProductMetrics := func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 		return []client.MetricDef{
 			{Metric: "cpu_usage", FrequencyMs: 60000},
 			{Metric: "mem_usage", FrequencyMs: 300000},
@@ -696,7 +696,7 @@ func TestFrequencyMsToInterval(t *testing.T) {
 
 func TestResolveFrequencyGroups_Fallback(t *testing.T) {
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return nil, errors.New("api error")
 		},
 	}
@@ -1345,7 +1345,7 @@ func TestBuildLabels_BuiltinNamesMatchConfig(t *testing.T) {
 		ProjectId:      "org-abc",
 	}
 
-	labels := buildLabels(sample, nil, nil)
+	labels := buildLabels(rawLabels(sample, nil), nil)
 
 	if len(labels) != len(config.BuiltinLabelNames) {
 		t.Fatalf("expected %d built-in labels, got %d: %v", len(config.BuiltinLabelNames), len(labels), labels)
@@ -1507,14 +1507,8 @@ func TestBuildRelatedTargets_Dedup(t *testing.T) {
 
 func TestSyncRelatedResources(t *testing.T) {
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			switch productKey {
-			case "ulb":
-				return []client.MetricDef{{Metric: "ulb_a", ProductType: 11}}, nil
-			case "eip":
-				return []client.MetricDef{{Metric: "eip_a", ProductType: 10}}, nil
-			}
-			return nil, errors.New("unknown product")
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return map[string]int64{"ulb": 11, "eip": 10}, nil
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 			if resourceType != 11 || relatedResourceType != 10 {
@@ -1561,16 +1555,8 @@ func TestSyncRelatedResources(t *testing.T) {
 func TestSyncRelatedResources_MergesMultipleSources(t *testing.T) {
 	var calls []string
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			switch productKey {
-			case "ulb":
-				return []client.MetricDef{{Metric: "ulb_a", ProductType: 11}}, nil
-			case "nlb":
-				return []client.MetricDef{{Metric: "nlb_a", ProductType: 365}}, nil
-			case "eip":
-				return []client.MetricDef{{Metric: "eip_a", ProductType: 10}}, nil
-			}
-			return nil, errors.New("unknown product")
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return map[string]int64{"ulb": 11, "nlb": 365, "eip": 10}, nil
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 			// 每个源产品各调一次，且传的是自己的源类型
@@ -1632,11 +1618,8 @@ func TestSyncRelatedResources_MergesMultipleSources(t *testing.T) {
 func TestSyncRelatedResources_KeepsCacheOnFailure(t *testing.T) {
 	fail := false
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			if productKey == "eip" {
-				return []client.MetricDef{{Metric: "eip_a", ProductType: 10}}, nil
-			}
-			return []client.MetricDef{{Metric: "ulb_a", ProductType: 11}}, nil
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return map[string]int64{"ulb": 11, "eip": 10}, nil
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 			if fail {
@@ -1675,11 +1658,8 @@ func TestSyncRelatedResources_KeepsCacheOnFailure(t *testing.T) {
 func TestSyncRelatedResources_EmptySourceResources(t *testing.T) {
 	listCalled := false
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			if productKey == "eip" {
-				return []client.MetricDef{{Metric: "eip_a", ProductType: 10}}, nil
-			}
-			return []client.MetricDef{{Metric: "ulb_a", ProductType: 11}}, nil
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return map[string]int64{"ulb": 11, "eip": 10}, nil
 		},
 		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]client.ResourceItem, error) {
 			return nil, nil // 源产品下没有资源
@@ -1709,7 +1689,7 @@ func TestSyncRelatedResources_EmptySourceResources(t *testing.T) {
 		t.Errorf("expected empty related cache, got %v", got)
 	}
 	// 「已同步且为空」与「尚未同步」要区分开：前者应写入空缓存，后者才跳过本轮
-	_, exists := p.related.resources["eip/org-a/cn-bj2"]
+	_, exists := p.related.relatedIds["eip/org-a/cn-bj2"]
 	if !exists {
 		t.Error("expected an empty related cache entry to be written")
 	}
@@ -1720,10 +1700,10 @@ func TestSyncRelatedResources_NoProductType(t *testing.T) {
 	// 这里特意不用 ulb：ulb 有内置兜底（11），走不到失败分支。
 	listCalled := false
 	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"eip": 10}, nil // 目标能解析，才能走到源解析
 		},
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return []client.MetricDef{{Metric: "x_a"}}, nil // ProductType 为 0
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
@@ -1755,12 +1735,14 @@ func TestSyncRelatedResources_NoProductType(t *testing.T) {
 // 它自己也没有指标，只能靠内置兜底拿到 11。
 func TestSyncRelatedResources_UsesBuiltinTypeForOfflineProduct(t *testing.T) {
 	var gotSourceType, gotRelatedType int64
+	metricsCalled := false
 	mock := &mockClient{
 		// 产品列表里没有 ulb（下线状态）
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"eip": 10}, nil
 		},
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			metricsCalled = true
 			return []client.MetricDef{}, nil // ulb 没有任何指标
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
@@ -1786,6 +1768,10 @@ func TestSyncRelatedResources_UsesBuiltinTypeForOfflineProduct(t *testing.T) {
 	if got := p.related.ids("eip/org-a/cn-bj2"); len(got) != 1 || got[0] != "eip-1" {
 		t.Fatalf("expected [eip-1], got %v", got)
 	}
+	// 类型解析已经收敛成「产品列表 > 配置 > 内置」，不再从指标反推
+	if metricsCalled {
+		t.Error("expected GetProductMetrics NOT to be called for type resolution")
+	}
 }
 
 // 复现线上问题：源产品 ulb 本身没有指标（CloudWatch 里只有 ulbserver 有指标），
@@ -1795,13 +1781,10 @@ func TestSyncRelatedResources_MetriclessSourceUsesProductList(t *testing.T) {
 	listCalled := false
 	mock := &mockClient{
 		// ulb 没有任何指标
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return []client.MetricDef{}, nil
 		},
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
-			if projectId != "org-a" {
-				t.Errorf("expected project org-a, got %q", projectId)
-			}
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"ulb": 11, "eip": 10, "ulbserver": 12}, nil
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
@@ -1839,19 +1822,19 @@ func TestSyncRelatedResources_MetriclessSourceUsesProductList(t *testing.T) {
 func TestResolveProductType_PrefersProductList(t *testing.T) {
 	metricsCalled := false
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			metricsCalled = true
 			return []client.MetricDef{{Metric: "x", ProductType: 99}}, nil
 		},
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"ulb": 11}, nil
 		},
 	}
 
 	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), []string{"org-a"})
+	p.products.refresh(context.Background(), nil)
 
-	got, err := p.products.typeFor(context.Background(), "ulb", "org-a")
+	got, err := p.products.typeFor("ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1863,21 +1846,34 @@ func TestResolveProductType_PrefersProductList(t *testing.T) {
 	}
 }
 
-// 产品列表不可用时退回「从指标反推」，保证兼容
-func TestResolveProductType_FallsBackToMetrics(t *testing.T) {
+// 产品列表里没有该 key 时不再从指标反推，而是直接走配置/内置兜底
+func TestResolveProductType_NoMetricReverseLookup(t *testing.T) {
+	metricsCalled := false
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			metricsCalled = true
 			return []client.MetricDef{{Metric: "ulb_a", ProductType: 11}}, nil
 		},
 	}
 
 	p := newRelatedTestPoller(t, mock, nil)
-	got, err := p.products.typeFor(context.Background(), "ulb", "org-a")
+	p.products.refresh(context.Background(), nil)
+
+	// 接口没给出类型，配置与内置也没有 -> 报错，且不去调 GetProductMetrics
+	if _, err := p.products.typeFor("some-offline-product"); err == nil {
+		t.Fatal("expected an error when the product list has no such key")
+	}
+	if metricsCalled {
+		t.Error("expected GetProductMetrics NOT to be called: the metric reverse lookup was removed")
+	}
+
+	// 内置兜底仍然生效（ulb 下线场景）
+	got, err := p.products.typeFor("ulb")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("expected the builtin fallback to answer for ulb, got %v", err)
 	}
 	if got != 11 {
-		t.Errorf("expected 11 from metrics, got %d", got)
+		t.Errorf("expected 11 from the builtin table, got %d", got)
 	}
 }
 
@@ -1885,7 +1881,7 @@ func TestResolveProductType_FallsBackToMetrics(t *testing.T) {
 func TestRefreshProductTypes_KeepsPreviousOnError(t *testing.T) {
 	fail := false
 	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			if fail {
 				return nil, errors.New("boom")
 			}
@@ -1894,37 +1890,43 @@ func TestRefreshProductTypes_KeepsPreviousOnError(t *testing.T) {
 	}
 
 	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), []string{"org-a"})
-	if got := p.products.typeFromList("ulb"); got != 11 {
-		t.Fatalf("expected 11 after first refresh, got %d", got)
+	p.products.refresh(context.Background(), nil)
+	if got, err := p.products.typeFor("ulb"); err != nil || got != 11 {
+		t.Fatalf("expected 11 after first refresh, got %d (err=%v)", got, err)
 	}
 
 	fail = true
-	p.products.refresh(context.Background(), []string{"org-a"})
-	if got := p.products.typeFromList("ulb"); got != 11 {
-		t.Errorf("expected previous mapping to survive a failed refresh, got %d", got)
+	p.products.refresh(context.Background(), nil)
+	if got, err := p.products.typeFor("ulb"); err != nil || got != 11 {
+		t.Errorf("expected previous mapping to survive a failed refresh, got %d (err=%v)", got, err)
 	}
 }
 
-// 同一份产品列表只按 project 拉一次，去重后的 project 列表要稳定有序
-func TestRelatedProjectIds(t *testing.T) {
+// 产品列表只拉一次：多个项目也只调一次接口
+func TestProductCache_RefreshCallsAPIOnce(t *testing.T) {
+	calls := 0
+	mock := &mockClient{
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			calls++
+			return map[string]int64{"ulb": 11}, nil
+		},
+	}
 	items := []config.ScrapeItem{
 		{ProductKey: "ulb", ProjectId: "org-b", Region: "cn-bj2", RelatedResources: []string{"eip"}},
 		{ProductKey: "nlb", ProjectId: "org-a", Region: "cn-bj2", RelatedResources: []string{"eip"}},
-		{ProductKey: "ulb", ProjectId: "org-b", Region: "cn-bj3", RelatedResources: []string{"eip"}},
 	}
-	p := newRelatedTestPoller(t, &mockClient{}, items)
+	p := newRelatedTestPoller(t, mock, items)
+	p.syncRelatedResources(context.Background())
 
-	got := p.relatedProjectIds()
-	if len(got) != 2 || got[0] != "org-a" || got[1] != "org-b" {
-		t.Errorf("expected [org-a org-b], got %v", got)
+	if calls != 1 {
+		t.Errorf("expected exactly 1 ListMonitorProduct call, got %d", calls)
 	}
 }
 
 func TestPollOnce_RelatedResourceIds(t *testing.T) {
 	p := newRelatedTestPoller(t, &mockClient{}, nil)
 	key := "eip/org-a/cn-bj2"
-	p.related.resources[key] = []string{"eip-1", "eip-2"}
+	p.related.relatedIds[key] = []string{"eip-1", "eip-2"}
 
 	workChan := make(chan workItem, 10)
 	item := config.ScrapeItem{
@@ -1954,7 +1956,7 @@ func TestPollOnce_RelatedResourceIds(t *testing.T) {
 func TestConvertToSamples_RelatedSourceLabel(t *testing.T) {
 	p := newRelatedTestPoller(t, &mockClient{}, nil)
 	key := "eip/org-a/cn-bj2"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
 
 	item := config.ScrapeItem{ProductKey: "eip", ProjectId: "org-a", Region: "cn-bj2"}
 	resp := &client.QueryInstantResponse{
@@ -1985,28 +1987,28 @@ func TestConvertToSamples_RelatedSourceLabel(t *testing.T) {
 		byResource[s.ResourceId] = s
 	}
 
-	if got := byResource["eip-1"].Labels[relatedSourceLabel]; got != "ulb-1" {
+	if got := byResource["eip-1"].Labels[config.DerivedSourceResourceIDLabel]; got != "ulb-1" {
 		t.Errorf("expected eip-1 source_resource_id=ulb-1, got %q", got)
 	}
 	// 查不到归属时不写这个 label（写空串会和普通采集的序列撞成对外同身份）
-	if _, ok := byResource["eip-orphan"].Labels[relatedSourceLabel]; ok {
+	if _, ok := byResource["eip-orphan"].Labels[config.DerivedSourceResourceIDLabel]; ok {
 		t.Errorf("did not expect source_resource_id on an unmatched resource, got %q",
-			byResource["eip-orphan"].Labels[relatedSourceLabel])
+			byResource["eip-orphan"].Labels[config.DerivedSourceResourceIDLabel])
 	}
 }
 
-// 关联资源的归属 label 也支持用 label_aliases 改名。
-// 它是在 buildLabels 之后注入的，别名不会自动作用到它，需要单独查一次别名表。
+// 关联资源的归属 label 也支持用 label_aliases 改名：
+// 注入发生在改名之前，和上游 label 走同一套别名表。
 func TestConvertToSamples_RelatedSourceLabelAlias(t *testing.T) {
 	p := newRelatedTestPoller(t, &mockClient{}, nil)
 	key := "eip/org-a/cn-bj2"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
 
 	item := config.ScrapeItem{
 		ProductKey:   "eip",
 		ProjectId:    "org-a",
 		Region:       "cn-bj2",
-		LabelAliases: map[string]string{relatedSourceLabel: "ulb_id"},
+		LabelAliases: map[string]string{config.DerivedSourceResourceIDLabel: "ulb_id"},
 	}
 	resp := &client.QueryInstantResponse{
 		Data: client.QueryInstantData{
@@ -2027,8 +2029,8 @@ func TestConvertToSamples_RelatedSourceLabelAlias(t *testing.T) {
 	if got := samples[0].Labels["ulb_id"]; got != "ulb-1" {
 		t.Errorf("expected ulb_id=ulb-1, got %q (labels=%v)", got, samples[0].Labels)
 	}
-	if got, ok := samples[0].Labels[relatedSourceLabel]; ok {
-		t.Errorf("expected the original label name to be renamed away, got %s=%q", relatedSourceLabel, got)
+	if got, ok := samples[0].Labels[config.DerivedSourceResourceIDLabel]; ok {
+		t.Errorf("expected the original label name to be renamed away, got %s=%q", config.DerivedSourceResourceIDLabel, got)
 	}
 }
 
@@ -2036,8 +2038,8 @@ func TestConvertToSamples_RelatedSourceLabelAlias(t *testing.T) {
 func TestConvertToSamples_RelatedSourceNameLabel(t *testing.T) {
 	p := newRelatedTestPoller(t, &mockClient{}, nil)
 	key := "eip/org-a/cn-bj2"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-2")] = "ulb-2"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-2")] = "ulb-2"
 	// 只有 ulb-1 的资源名同步到了
 	p.resources.replace("ulb", "org-a", "cn-bj2", []client.ResourceItem{
 		{ResourceId: "ulb-1", Name: "生产环境负载均衡"},
@@ -2071,15 +2073,15 @@ func TestConvertToSamples_RelatedSourceNameLabel(t *testing.T) {
 		byResource[s.ResourceId] = s
 	}
 
-	if got := byResource["eip-1"].Labels[relatedSourceNameLabel]; got != "生产环境负载均衡" {
+	if got := byResource["eip-1"].Labels[config.DerivedSourceResourceNameLabel]; got != "生产环境负载均衡" {
 		t.Errorf("expected source_resource_name=生产环境负载均衡, got %q", got)
 	}
 	// 名字没同步到时不写这个 label（写空串会和普通采集的序列撞成对外同身份）
-	if got, ok := byResource["eip-2"].Labels[relatedSourceNameLabel]; ok {
+	if got, ok := byResource["eip-2"].Labels[config.DerivedSourceResourceNameLabel]; ok {
 		t.Errorf("did not expect source_resource_name when the name is unknown, got %q", got)
 	}
 	// 但 ID 是有的，不受影响
-	if got := byResource["eip-2"].Labels[relatedSourceLabel]; got != "ulb-2" {
+	if got := byResource["eip-2"].Labels[config.DerivedSourceResourceIDLabel]; got != "ulb-2" {
 		t.Errorf("expected eip-2 source_resource_id=ulb-2, got %q", got)
 	}
 }
@@ -2088,7 +2090,7 @@ func TestConvertToSamples_RelatedSourceNameLabel(t *testing.T) {
 func TestConvertToSamples_RelatedSourceNameLabelAlias(t *testing.T) {
 	p := newRelatedTestPoller(t, &mockClient{}, nil)
 	key := "eip/org-a/cn-bj2"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
 	p.resources.replace("ulb", "org-a", "cn-bj2", []client.ResourceItem{
 		{ResourceId: "ulb-1", Name: "生产环境负载均衡"},
 	})
@@ -2098,8 +2100,8 @@ func TestConvertToSamples_RelatedSourceNameLabelAlias(t *testing.T) {
 		ProjectId:  "org-a",
 		Region:     "cn-bj2",
 		LabelAliases: map[string]string{
-			relatedSourceLabel:     "ulb_id",
-			relatedSourceNameLabel: "ulb_name",
+			config.DerivedSourceResourceIDLabel:   "ulb_id",
+			config.DerivedSourceResourceNameLabel: "ulb_name",
 		},
 	}
 	resp := &client.QueryInstantResponse{
@@ -2121,8 +2123,8 @@ func TestConvertToSamples_RelatedSourceNameLabelAlias(t *testing.T) {
 	if got := samples[0].Labels["ulb_name"]; got != "生产环境负载均衡" {
 		t.Errorf("expected ulb_name=生产环境负载均衡, got %q (labels=%v)", got, samples[0].Labels)
 	}
-	if got, ok := samples[0].Labels[relatedSourceNameLabel]; ok {
-		t.Errorf("expected the original label name to be renamed away, got %s=%q", relatedSourceNameLabel, got)
+	if got, ok := samples[0].Labels[config.DerivedSourceResourceNameLabel]; ok {
+		t.Errorf("expected the original label name to be renamed away, got %s=%q", config.DerivedSourceResourceNameLabel, got)
 	}
 }
 
@@ -2151,7 +2153,7 @@ func TestRelatedSourceName_ExplicitResourceIdsEndToEnd(t *testing.T) {
 
 	// 关系缓存：eip-1 属于 ulb-1
 	key := "eip/org-a/cn-bj2"
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
 
 	item := config.ScrapeItem{ProductKey: "eip", ProjectId: "org-a", Region: "cn-bj2", AllMetrics: true}
 	resp := &client.QueryInstantResponse{
@@ -2168,10 +2170,10 @@ func TestRelatedSourceName_ExplicitResourceIdsEndToEnd(t *testing.T) {
 	if len(samples) != 1 {
 		t.Fatalf("expected 1 sample, got %d", len(samples))
 	}
-	if got := samples[0].Labels[relatedSourceLabel]; got != "ulb-1" {
+	if got := samples[0].Labels[config.DerivedSourceResourceIDLabel]; got != "ulb-1" {
 		t.Errorf("expected source_resource_id=ulb-1, got %q", got)
 	}
-	if got := samples[0].Labels[relatedSourceNameLabel]; got != "生产环境负载均衡" {
+	if got := samples[0].Labels[config.DerivedSourceResourceNameLabel]; got != "生产环境负载均衡" {
 		t.Errorf("expected source_resource_name=生产环境负载均衡, got %q (labels=%v)", got, samples[0].Labels)
 	}
 }
@@ -2187,7 +2189,7 @@ func TestRelatedSourceLabelAlias_EndToEnd(t *testing.T) {
 		ProjectId:        "org-a",
 		Region:           "cn-bj2",
 		RelatedResources: []string{"eip"},
-		LabelAliases:     map[string]string{relatedSourceLabel: "ulb_id"},
+		LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "ulb_id"},
 	}}
 
 	p := newRelatedTestPoller(t, &mockClient{}, items)
@@ -2195,12 +2197,12 @@ func TestRelatedSourceLabelAlias_EndToEnd(t *testing.T) {
 		t.Fatalf("expected 1 related target, got %d", len(p.relatedTargets))
 	}
 	// 派生目标必须继承别名，否则后面注入 label 时查不到
-	if got := p.relatedTargets[0].item.LabelAliases[relatedSourceLabel]; got != "ulb_id" {
+	if got := p.relatedTargets[0].item.LabelAliases[config.DerivedSourceResourceIDLabel]; got != "ulb_id" {
 		t.Fatalf("expected derived target to inherit alias, got %q (aliases=%v)",
 			got, p.relatedTargets[0].item.LabelAliases)
 	}
 
-	p.related.sourceIndex[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
+	p.related.sourceIdByRelatedId[relatedSourceIndexKey(key, "eip-1")] = "ulb-1"
 	resp := &client.QueryInstantResponse{
 		Data: client.QueryInstantData{
 			List: []client.MetricInfo{
@@ -2222,8 +2224,8 @@ func TestRelatedSourceLabelAlias_EndToEnd(t *testing.T) {
 	if got := samples[0].Labels["ulb_id"]; got != "ulb-1" {
 		t.Errorf("expected ulb_id=ulb-1, got %q (labels=%v)", got, samples[0].Labels)
 	}
-	if got, ok := samples[0].Labels[relatedSourceLabel]; ok {
-		t.Errorf("expected the original label name to be renamed away, got %s=%q", relatedSourceLabel, got)
+	if got, ok := samples[0].Labels[config.DerivedSourceResourceIDLabel]; ok {
+		t.Errorf("expected the original label name to be renamed away, got %s=%q", config.DerivedSourceResourceIDLabel, got)
 	}
 }
 
@@ -2237,7 +2239,7 @@ func TestRelatedSourceLabelAlias_NoSpuriousWarning(t *testing.T) {
 		ProjectId:        "org-a",
 		Region:           "cn-bj2",
 		RelatedResources: []string{"eip"},
-		LabelAliases:     map[string]string{relatedSourceLabel: "ulb_id"},
+		LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "ulb_id"},
 	}
 	p := &Poller{
 		log:          zap.New(core).Sugar(),
@@ -2274,12 +2276,12 @@ func TestWarnRelatedAliasConflicts(t *testing.T) {
 		{
 			ProductKey: "ulb", ProjectId: "org-a", Region: "cn-bj2",
 			RelatedResources: []string{"eip"},
-			LabelAliases:     map[string]string{relatedSourceLabel: "ulb_id"},
+			LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "ulb_id"},
 		},
 		{
 			ProductKey: "nlb", ProjectId: "org-a", Region: "cn-bj2",
 			RelatedResources: []string{"eip"},
-			LabelAliases:     map[string]string{relatedSourceLabel: "nlb_id"},
+			LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "nlb_id"},
 		},
 	}
 	p := &Poller{log: zap.New(core).Sugar(), scrapeItems: items}
@@ -2297,7 +2299,7 @@ func TestWarnRelatedAliasConflicts(t *testing.T) {
 	}
 
 	// 先到先得：派生目标里实际生效的是 ulb 的 ulb_id
-	if got := p.relatedTargets[0].item.LabelAliases[relatedSourceLabel]; got != "ulb_id" {
+	if got := p.relatedTargets[0].item.LabelAliases[config.DerivedSourceResourceIDLabel]; got != "ulb_id" {
 		t.Errorf("expected first source's alias to win, got %q", got)
 	}
 }
@@ -2309,12 +2311,12 @@ func TestStart_WarnsRelatedAliasConflicts(t *testing.T) {
 		{
 			ProductKey: "ulb", ResourceIds: []string{"ulb-1"}, ProjectId: "org-a", Region: "cn-bj2",
 			RelatedResources: []string{"eip"},
-			LabelAliases:     map[string]string{relatedSourceLabel: "ulb_id"},
+			LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "ulb_id"},
 		},
 		{
 			ProductKey: "nlb", ResourceIds: []string{"nlb-1"}, ProjectId: "org-a", Region: "cn-bj2",
 			RelatedResources: []string{"eip"},
-			LabelAliases:     map[string]string{relatedSourceLabel: "nlb_id"},
+			LabelAliases:     map[string]string{config.DerivedSourceResourceIDLabel: "nlb_id"},
 		},
 	}
 	p := NewPoller(&mockClient{}, NewStore(), items, 3, 1, 600, nil, zap.New(core).Sugar())
@@ -2382,7 +2384,7 @@ func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 			relatedCalled = true
 			return nil, nil
 		},
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			productMetricsCalled = true
 			return nil, nil
 		},
@@ -2409,7 +2411,7 @@ func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 	if productMetricsCalled {
 		t.Error("expected no GetProductMetrics call for related type resolution when unconfigured")
 	}
-	if len(p.related.resources) != 0 || len(p.related.sourceIndex) != 0 {
+	if len(p.related.relatedIds) != 0 || len(p.related.sourceIdByRelatedId) != 0 {
 		t.Error("expected related caches to stay empty when unconfigured")
 	}
 
@@ -2429,7 +2431,7 @@ func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 	if len(samples) != 1 {
 		t.Fatalf("expected 1 sample, got %d", len(samples))
 	}
-	if _, ok := samples[0].Labels[relatedSourceLabel]; ok {
+	if _, ok := samples[0].Labels[config.DerivedSourceResourceIDLabel]; ok {
 		t.Error("did not expect source_resource_id on existing scrape samples")
 	}
 }
@@ -2454,7 +2456,67 @@ func TestConvertToSamples_NoRelatedLabelForNormalScrape(t *testing.T) {
 	if len(samples) != 1 {
 		t.Fatalf("expected 1 sample, got %d", len(samples))
 	}
-	if _, ok := samples[0].Labels[relatedSourceLabel]; ok {
+	if _, ok := samples[0].Labels[config.DerivedSourceResourceIDLabel]; ok {
 		t.Error("did not expect source_resource_id on a normal scrape sample")
+	}
+}
+
+// ---- 跨源合并别名：目标名也先到先得（归属 ID 不能被覆盖）----
+
+// 不同源名被改成同一个目标名时，后到的丢弃
+func TestMergeAliases_TargetCollisionFirstWins(t *testing.T) {
+	dst := mergeAliases(nil, map[string]string{"az": "zone"})
+	if dst["az"] != "zone" {
+		t.Fatalf("expected az -> zone, got %v", dst)
+	}
+
+	// 第二个源把 zone_id 也改成 zone：目标名撞名，后到的丢弃
+	dst = mergeAliases(dst, map[string]string{"zone_id": "zone"})
+	if _, ok := dst["zone_id"]; ok {
+		t.Errorf("the later alias should have been dropped, got %v", dst)
+	}
+	if dst["az"] != "zone" {
+		t.Errorf("the first alias must survive, got %v", dst)
+	}
+}
+
+// 两个源分别把 source_resource_id / source_resource_name 改成同一个名字时，
+// 后到的必须丢弃，否则两个归属 label 会写到同一个名字上。
+func TestMergeAliases_SourceIDAndNameCannotCollide(t *testing.T) {
+	dst := mergeAliases(nil, map[string]string{config.DerivedSourceResourceIDLabel: "ulb"})
+	dst = mergeAliases(dst, map[string]string{config.DerivedSourceResourceNameLabel: "ulb"})
+
+	if got := dst[config.DerivedSourceResourceIDLabel]; got != "ulb" {
+		t.Errorf("expected the first source's rename to win, got %q", got)
+	}
+	if got, ok := dst[config.DerivedSourceResourceNameLabel]; ok {
+		t.Errorf("expected the colliding rename to be dropped, got %q", got)
+	}
+}
+
+// 走 buildRelatedTargets：合并后的别名表里目标名唯一
+func TestBuildRelatedTargets_MergedAliasTargetsAreUnique(t *testing.T) {
+	items := []config.ScrapeItem{
+		{
+			ProductKey: "ulb", ProjectId: "org-a", Region: "cn-bj2",
+			RelatedResources: []string{"eip"},
+			LabelAliases:     map[string]string{"az": "zone"},
+		},
+		{
+			ProductKey: "nlb", ProjectId: "org-a", Region: "cn-bj2",
+			RelatedResources: []string{"eip"},
+			LabelAliases:     map[string]string{"zone_id": "zone"},
+		},
+	}
+	targets := buildRelatedTargets(items)
+	if len(targets) != 1 {
+		t.Fatalf("expected 1 merged target, got %d", len(targets))
+	}
+	merged := targets[0].item.LabelAliases
+	if merged["az"] != "zone" {
+		t.Errorf("expected az -> zone to win, got %v", merged)
+	}
+	if _, ok := merged["zone_id"]; ok {
+		t.Errorf("expected the colliding alias to be dropped, got %v", merged)
 	}
 }

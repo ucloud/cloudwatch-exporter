@@ -51,7 +51,7 @@ func TestProbeRealAPI(t *testing.T) {
 
 	// ---------- 1. 产品列表 ----------
 	section("1. ListMonitorProduct（产品列表，只含 Online/Gray）")
-	products, err := cli.ListMonitorProducts(ctx, projectId)
+	products, err := cli.ListMonitorProducts(ctx)
 	if err != nil {
 		t.Fatalf("ListMonitorProducts: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestProbeRealAPI(t *testing.T) {
 	section("2. GetProductMetrics（指标定义）")
 	metricNames := map[string][]string{}
 	for _, key := range []string{"ulb", "ulbvserver", "eip"} {
-		defs, err := cli.GetProductMetrics(ctx, key, projectId)
+		defs, err := cli.GetProductMetrics(ctx, key)
 		if err != nil {
 			fmt.Printf("  %-12s ERROR: %v\n", key, err)
 			continue

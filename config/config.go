@@ -11,21 +11,32 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// BuiltinLabelNames 内置 label 名（collector 固定输出），别名目标名不得与之冲突
+// BuiltinLabelNames 内置 label 名（collector 固定输出）。
 var BuiltinLabelNames = []string{
+	"project_id",
+	"region",
 	"product_key",
 	"resource_id",
-	"region",
-	"project_id",
 	"resource_name",
 	"resource_remark",
 }
 
-var builtinLabelNames = func() map[string]struct{} {
-	m := make(map[string]struct{}, len(BuiltinLabelNames))
+// 关联资源采集时由 exporter 自己注入的 label 名（不来自上游 TagMap）
+const (
+	// DerivedSourceResourceIDLabel 标注「这条指标属于哪个源资源」
+	DerivedSourceResourceIDLabel = "source_resource_id"
+	// DerivedSourceResourceNameLabel 标注「源资源叫什么名字」
+	DerivedSourceResourceNameLabel = "source_resource_name"
+)
+
+// reservedLabelNames 别名目标名不能用的名字：内置 label + 关联资源注入的 label
+var reservedLabelNames = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(BuiltinLabelNames)+2)
 	for _, name := range BuiltinLabelNames {
 		m[name] = struct{}{}
 	}
+	m[DerivedSourceResourceIDLabel] = struct{}{}
+	m[DerivedSourceResourceNameLabel] = struct{}{}
 	return m
 }()
 
@@ -42,8 +53,6 @@ type Config struct {
 	Log        *LogOptions      `toml:"log"`
 	Scrape     []ScrapeItem     `toml:"scrape"`
 	// ProductTypes 产品类型的配置兜底：product_key -> 数字类型（如 ulb = 11）。
-	// 有些产品在库里是下线状态，ListMonitorProduct 不会返回它们（ulb 就是），
-	// 但关联资源接口要的是数字类型，所以需要一层兜底。
 	// 优先级：接口 > 本配置 > 代码内置（见 poller/builtin_product_types.go）。
 	ProductTypes map[string]int64 `toml:"product_types"`
 }
@@ -225,8 +234,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// validateProductTypes 校验产品类型的配置兜底：标识非空、类型为正整数。
-// 排序后校验，保证报错信息稳定（map 遍历顺序随机）。
+// validateProductTypes 校验产品类型的配置兜底：标识非空、类型为正整数
 func validateProductTypes(productTypes map[string]int64) error {
 	keys := make([]string, 0, len(productTypes))
 	for key := range productTypes {
@@ -279,20 +287,20 @@ func validateLabelAliases(idx int, aliases map[string]string) error {
 	seen := make(map[string]string, len(aliases)) // 目标名 -> 首个源名
 	for _, src := range sources {
 		target := aliases[src]
-		// 源名只是查表用的键，需与上游 TagMap 的 key 完全一致即可，
-		// 不受 label 名规则约束（上游 key 可能含 -、.、/ 等字符）
+		// 源名是查表用的键，不受 label 名规则约束
 		if src == "" {
 			return fmt.Errorf("scrape[%d].label_aliases: source name must not be empty", idx)
 		}
 		if !labelNameRe.MatchString(target) {
 			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q must be a valid label name (%s)", idx, src, target, labelNamePattern)
 		}
-		// __ 前缀是 Prometheus 保留名，NewDesc 会拒绝，MustNewConstMetric 随即 panic 打挂进程
+		// __ 前缀是 Prometheus 保留名，会被 NewDesc 拒绝并 panic
 		if strings.HasPrefix(target, "__") {
 			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q must not use the reserved \"__\" prefix", idx, src, target)
 		}
-		if _, ok := builtinLabelNames[target]; ok {
-			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q conflicts with built-in label", idx, src, target)
+		if _, ok := reservedLabelNames[target]; ok {
+			return fmt.Errorf("scrape[%d].label_aliases[%s]: target name %q is reserved (built-in label or related-resource label); "+
+				"to rename a related-resource label, put it on the left-hand side", idx, src, target)
 		}
 		if firstSrc, ok := seen[target]; ok {
 			return fmt.Errorf("scrape[%d].label_aliases[%s]: duplicate target name %q (already used by %q)", idx, src, target, firstSrc)

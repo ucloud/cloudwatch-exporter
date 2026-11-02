@@ -141,18 +141,13 @@
 
 接口要的是数字类型编号，而 exporter 配置里写的是 `product_key`，中间需要一次 key → type 映射。
 
-**必须用 `ListMonitorProduct`，不能用 `GetProductMetrics` 反推。** 原因：`GetProductMetrics` 返回的每个指标的 `ProductType` 是 `LinkedProductType`，只有当该产品**确实有指标**时才拿得到；而 ULB 这类产品在 CloudWatch 里本身没有指标（只有 ulbserver 有），指标列表为空，反推必然失败，表现为：
+**必须用 `ListMonitorProduct`，不能靠 `GetProductMetrics` 反推。** 原因：`GetProductMetrics` 返回的每个指标的 `ProductType` 是 `LinkedProductType`，只有当该产品**确实有指标**时才拿得到；而 ULB 这类产品在 CloudWatch 里本身没有指标（只有 ulbserver 有），指标列表为空，反推必然失败（实测 `GetProductMetrics(ulb)` 返回 0 个指标）。
 
-```
-related resources: product type not found for ulb
-  (产品列表里没有该 key，且 GetProductMetrics 返回的 0 个指标都没有 ProductType)
-```
-
-所以 exporter 在每次同步关联资源前会调一次 `ListMonitorProduct`（不传 `Filter`，返回全部有效产品），建立 `ProductKey → ProductType` 映射；只有当产品列表里查不到该 key 时，才退回「从指标反推」以兼容接口不可用的场景。
+所以 exporter 在每次同步关联资源前会调一次 `ListMonitorProduct`（不传 `Filter`，返回全部有效产品），建立 `ProductKey → ProductType` 映射。这条接口拿不到的类型直接走配置与内置兜底，**不再尝试从指标反推**。
 
 | Action                | 关键请求字段 | 关键响应字段                                  |
 | :-------------------- | :----------- | :-------------------------------------------- |
-| `ListMonitorProduct`  | `ProjectId`  | `Data.List[].ProductKey` / `.ProductType`     |
+| `ListMonitorProduct`  | 无（不带 `ProjectId`） | `Data.List[].ProductKey` / `.ProductType`     |
 
 ### 6.1 下线产品：接口给不出，需要兜底
 
@@ -178,11 +173,17 @@ case p.Status == model.SkymProductStatusGray:    result = append(result, p)
 
 所以 exporter 侧做了一条兜底链，**优先级：接口 > 配置 > 代码内置**：
 
-1. **接口**：`ListMonitorProduct` → `GetProductMetrics` 反推
+1. **接口**：`ListMonitorProduct` 建映射
 2. **配置**：`[product_types]` 段，如 `ulb = 11`
 3. **代码内置**：`poller/builtin_product_types.go`（目前 `ulb = 11`）
 
-只有接口给不出类型时才往下走，所以正常产品不受影响。三处都拿不到时报错会同时说明产品列表、指标反推、配置与内置的查找结果。
+三处的解析在每次同步关联资源前**一次做完**（`productCache.refresh`），结果只存一份 map，`typeFor` 只读它，不再逐键回退。三处都拿不到时报错：
+
+```
+product type not found for <key> (产品列表、[product_types] 配置和代码内置表里都没有)
+```
+
+灰度产品的可见性按**公司 ID** 控制，而 `ListMonitorProduct` 的 handler 只读 `req.CompanyId`（网关从调用方身份填），跟项目无关，所以请求里**不带 `ProjectId`**，这个接口每次同步只调一次；映射只按 `product_key` 存一份。
 
 ## 7. 源资源名从哪来
 

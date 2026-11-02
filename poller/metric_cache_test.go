@@ -18,22 +18,22 @@ func newTestMetricCache(mock *mockClient) *metricCache {
 func TestMetricCache_FetchesOnce(t *testing.T) {
 	regularCalls, highCalls := 0, 0
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			regularCalls++
 			return []client.MetricDef{{Metric: "ulb_a", FrequencyMs: 60000}}, nil
 		},
-		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			highCalls++
 			return []client.MetricDef{{Metric: "ulb_hp", FrequencyMs: 10000}}, nil
 		},
 	}
 	c := newTestMetricCache(mock)
 
-	first, err := c.get(context.Background(), "ulb", "org-a")
+	first, err := c.get(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	second, err := c.get(context.Background(), "ulb", "org-a")
+	second, err := c.get(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -49,10 +49,10 @@ func TestMetricCache_FetchesOnce(t *testing.T) {
 // 高精度指标合并进来；同名指标以普通指标为准
 func TestMetricCache_MergesHighPrecision(t *testing.T) {
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return []client.MetricDef{{Metric: "a", FrequencyMs: 60000, ProductType: 1}}, nil
 		},
-		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return []client.MetricDef{
 				{Metric: "a", FrequencyMs: 10000, ProductType: 99}, // 同名，应被忽略
 				{Metric: "b", FrequencyMs: 10000},
@@ -60,7 +60,7 @@ func TestMetricCache_MergesHighPrecision(t *testing.T) {
 		},
 	}
 
-	defs, err := newTestMetricCache(mock).get(context.Background(), "ulb", "org-a")
+	defs, err := newTestMetricCache(mock).get(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -84,10 +84,10 @@ func TestMetricCache_MergesHighPrecision(t *testing.T) {
 func TestMetricCache_HighPrecisionFailureUsesRegular(t *testing.T) {
 	highCalls := 0
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			return []client.MetricDef{{Metric: "a", FrequencyMs: 60000}}, nil
 		},
-		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductHighPrecisionMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			highCalls++
 			return nil, errors.New("boom")
 		},
@@ -95,7 +95,7 @@ func TestMetricCache_HighPrecisionFailureUsesRegular(t *testing.T) {
 	c := newTestMetricCache(mock)
 
 	for i := 0; i < 2; i++ {
-		defs, err := c.get(context.Background(), "ulb", "org-a")
+		defs, err := c.get(context.Background(), "ulb")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -112,7 +112,7 @@ func TestMetricCache_HighPrecisionFailureUsesRegular(t *testing.T) {
 func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			calls++
 			if calls == 1 {
 				return nil, errors.New("boom")
@@ -122,10 +122,10 @@ func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 	}
 	c := newTestMetricCache(mock)
 
-	if _, err := c.get(context.Background(), "ulb", "org-a"); err == nil {
+	if _, err := c.get(context.Background(), "ulb"); err == nil {
 		t.Fatal("expected an error on the first call")
 	}
-	defs, err := c.get(context.Background(), "ulb", "org-a")
+	defs, err := c.get(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
 	}
@@ -134,36 +134,11 @@ func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 	}
 }
 
-// 指标定义与项目无关：同一产品跨项目复用同一份缓存，只拉一次
-func TestMetricCache_KeyIsProjectIndependent(t *testing.T) {
-	calls := 0
-	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			calls++
-			return []client.MetricDef{{Metric: "ulb_a", FrequencyMs: 60000}}, nil
-		},
-	}
-	c := newTestMetricCache(mock)
-
-	for _, projectId := range []string{"org-a", "org-b", "org-a"} {
-		defs, err := c.get(context.Background(), "ulb", projectId)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(defs) != 1 {
-			t.Fatalf("expected 1 metric for project %s, got %d", projectId, len(defs))
-		}
-	}
-	if calls != 1 {
-		t.Errorf("expected the metric list to be fetched once across projects, got %d", calls)
-	}
-}
-
 // 空指标列表也要缓存，避免每次都去问一遍
 func TestMetricCache_CachesEmptyResult(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 			calls++
 			return nil, nil
 		},
@@ -171,7 +146,7 @@ func TestMetricCache_CachesEmptyResult(t *testing.T) {
 	c := newTestMetricCache(mock)
 
 	for i := 0; i < 3; i++ {
-		if _, err := c.get(context.Background(), "ulb", "org-a"); err != nil {
+		if _, err := c.get(context.Background(), "ulb"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}

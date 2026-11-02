@@ -599,7 +599,7 @@ func TestListMonitorProducts_RequestAndResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
 	}
-	types, err := cli.ListMonitorProducts(context.Background(), "org-test")
+	types, err := cli.ListMonitorProducts(context.Background())
 	if err != nil {
 		t.Fatalf("ListMonitorProducts failed: %v", err)
 	}
@@ -607,9 +607,9 @@ func TestListMonitorProducts_RequestAndResponse(t *testing.T) {
 	if body["Action"] != "ListMonitorProduct" {
 		t.Errorf("Action: expected ListMonitorProduct, got %v", body["Action"])
 	}
-	// ProjectId 必须是字符串（网关据此转成 organization_id）
-	if _, ok := body["ProjectId"].(string); !ok {
-		t.Errorf("ProjectId: expected JSON string, got %T (%v)", body["ProjectId"], body["ProjectId"])
+	// 不带 ProjectId：产品列表与项目无关
+	if _, ok := body["ProjectId"]; ok {
+		t.Errorf("expected no ProjectId in the request, got %v", body["ProjectId"])
 	}
 	if types["ulb"] != 11 || types["eip"] != 10 {
 		t.Errorf("expected ulb=11 eip=10, got %v", types)
@@ -632,7 +632,7 @@ func TestListMonitorProducts_UpstreamError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewClient failed: %v", err)
 	}
-	if _, err := cli.ListMonitorProducts(context.Background(), "org-test"); err == nil {
+	if _, err := cli.ListMonitorProducts(context.Background()); err == nil {
 		t.Fatal("expected an error on non-zero RetCode")
 	}
 }

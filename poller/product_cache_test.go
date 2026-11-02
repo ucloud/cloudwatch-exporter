@@ -11,69 +11,87 @@ import (
 	"cloudwatch-exporter/client"
 )
 
-// 产品类型与项目无关：不同项目查到的是同一份映射
-func TestProductCache_KeyIsProjectIndependent(t *testing.T) {
+// newTestProductCache 构造一个不带配置兜底的 productCache
+func newTestProductCache(mock *mockClient) *productCache {
+	return newProductCache(mock, zap.NewNop().Sugar())
+}
+
+// refresh 只拉一次接口，结果按 productKey 存一份
+func TestProductCache_PullOncePerRefresh(t *testing.T) {
+	calls := 0
 	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
-			types := map[string]int64{"ulb": 11}
-			if projectId == "org-b" {
-				types["gray-product"] = 77 // 只对 org-b 可见的灰度产品
-			}
-			return types, nil
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			calls++
+			return map[string]int64{"ulb": 11, "gray-product": 77}, nil
 		},
 	}
 	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), []string{"org-a", "org-b"})
+	p.products.refresh(context.Background(), nil)
 
-	if got := p.products.typeFromList("ulb"); got != 11 {
-		t.Errorf("expected ulb=11, got %d", got)
-	}
-	// 逐个项目拉取取并集，灰度产品不能丢
-	if got := p.products.typeFromList("gray-product"); got != 77 {
-		t.Errorf("expected gray-product=77 from the union of projects, got %d", got)
+	if calls != 1 {
+		t.Fatalf("expected exactly one ListMonitorProduct call, got %d", calls)
 	}
 
-	// 解析结果按 productKey 缓存：换一个项目不应重新解析
-	metricsCalls := 0
-	mock.getProductMetricsFunc = func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-		metricsCalls++
-		return nil, nil
-	}
-	for _, projectId := range []string{"org-a", "org-b"} {
-		got, err := p.products.typeFor(context.Background(), "ulb", projectId)
+	for _, tc := range []struct {
+		productKey string
+		want       int64
+	}{
+		{"ulb", 11},
+		{"gray-product", 77}, // 灰度产品由网关按调用方公司过滤，能拿到就不能丢
+	} {
+		got, err := p.products.typeFor(tc.productKey)
 		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			t.Fatalf("unexpected error for %s: %v", tc.productKey, err)
 		}
-		if got != 11 {
-			t.Errorf("expected 11 for project %s, got %d", projectId, got)
+		if got != tc.want {
+			t.Errorf("expected %s=%d, got %d", tc.productKey, tc.want, got)
 		}
-	}
-	if metricsCalls != 0 {
-		t.Errorf("expected the product list to answer both projects, got %d fallback calls", metricsCalls)
 	}
 }
 
-// 产品列表拉取失败的项目不影响其它项目，也不清空已有映射
-func TestProductCache_RefreshMergesPerProject(t *testing.T) {
+// 接口报错时不 panic，直接走配置/内置兜底（另有 TestProductCache_APIFailureFallsThroughToFallbacks）
+func TestProductCache_RefreshToleratesAPIError(t *testing.T) {
 	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
-			if projectId == "org-bad" {
-				return nil, context.DeadlineExceeded
-			}
-			return map[string]int64{"eip": 10}, nil
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return nil, context.DeadlineExceeded
 		},
 	}
 	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), []string{"org-bad", "org-a"})
+	p.products.refresh(context.Background(), map[string]int64{"eip": 10})
 
-	if got := p.products.typeFromList("eip"); got != 10 {
-		t.Errorf("expected eip=10 from the healthy project, got %d", got)
+	got, err := p.products.typeFor("eip")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != 10 {
+		t.Errorf("expected eip=10 from config, got %d", got)
 	}
 }
 
-// newTestProductCache 构造只带指定配置兜底的 productCache
-func newTestProductCache(mock *mockClient, configured map[string]int64) *productCache {
-	return newProductCache(mock, zap.NewNop().Sugar(), configured)
+// 所有项目都失败时保留上一份映射，不能把已有类型清掉
+func TestProductCache_RefreshKeepsPreviousWhenAllFail(t *testing.T) {
+	fail := false
+	mock := &mockClient{
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			if fail {
+				return nil, errors.New("gateway down")
+			}
+			return map[string]int64{"ulb": 11}, nil
+		},
+	}
+	p := newRelatedTestPoller(t, mock, nil)
+	p.products.refresh(context.Background(), nil)
+
+	fail = true
+	p.products.refresh(context.Background(), nil)
+
+	got, err := p.products.typeFor("ulb")
+	if err != nil {
+		t.Fatalf("expected the previous mapping to survive, got %v", err)
+	}
+	if got != 11 {
+		t.Errorf("expected the previous 11 to survive a failed refresh, got %d", got)
+	}
 }
 
 // 优先级：接口 > 配置 > 代码内置
@@ -118,17 +136,14 @@ func TestProductCache_Priority(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mock := &mockClient{
-				listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
+				listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 					return tt.apiTypes, nil
 				},
-				getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-					return nil, nil // 指标反推也拿不到
-				},
 			}
-			c := newTestProductCache(mock, tt.configured)
-			c.refresh(context.Background(), []string{"org-a"})
+			c := newTestProductCache(mock)
+			c.refresh(context.Background(), tt.configured)
 
-			got, err := c.typeFor(context.Background(), tt.productKey, "org-a")
+			got, err := c.typeFor(tt.productKey)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -139,20 +154,17 @@ func TestProductCache_Priority(t *testing.T) {
 	}
 }
 
-// 接口报错时仍要退到配置/内置兜底，不能直接失败
+// 接口报错时仍要退到配置兜底，不能直接失败
 func TestProductCache_APIFailureFallsThroughToFallbacks(t *testing.T) {
 	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context, projectId string) (map[string]int64, error) {
-			return nil, errors.New("gateway down")
-		},
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return nil, errors.New("gateway down")
 		},
 	}
-	c := newTestProductCache(mock, map[string]int64{"ulb": 99})
-	c.refresh(context.Background(), []string{"org-a"})
+	c := newTestProductCache(mock)
+	c.refresh(context.Background(), map[string]int64{"ulb": 99})
 
-	got, err := c.typeFor(context.Background(), "ulb", "org-a")
+	got, err := c.typeFor("ulb")
 	if err != nil {
 		t.Fatalf("expected the config fallback to answer, got %v", err)
 	}
@@ -161,21 +173,49 @@ func TestProductCache_APIFailureFallsThroughToFallbacks(t *testing.T) {
 	}
 }
 
+// 解析在 refresh 里做完：typeFor 不调任何接口
+func TestProductCache_TypeForDoesNotCallAPI(t *testing.T) {
+	calls := 0
+	mock := &mockClient{
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			calls++
+			return map[string]int64{"ulb": 11}, nil
+		},
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			calls++
+			return nil, nil
+		},
+	}
+	c := newTestProductCache(mock)
+	c.refresh(context.Background(), nil)
+
+	afterRefresh := calls
+	for i := 0; i < 3; i++ {
+		if _, err := c.typeFor("ulb"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if calls != afterRefresh {
+		t.Errorf("typeFor should be pure cache lookup, got %d extra calls", calls-afterRefresh)
+	}
+}
+
 // 三处都拿不到时给出可定位的错误
 func TestProductCache_ErrorWhenNothingFound(t *testing.T) {
 	mock := &mockClient{
-		getProductMetricsFunc: func(ctx context.Context, productKey, projectId string) ([]client.MetricDef, error) {
-			return []client.MetricDef{{Metric: "x"}}, nil // ProductType 为 0
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			return map[string]int64{"eip": 10}, nil
 		},
 	}
-	c := newTestProductCache(mock, nil)
+	c := newTestProductCache(mock)
+	c.refresh(context.Background(), nil)
 
-	_, err := c.typeFor(context.Background(), "no-such-product", "org-a")
+	_, err := c.typeFor("no-such-product")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
 	msg := err.Error()
-	for _, want := range []string{"no-such-product", "配置与内置里也没有"} {
+	for _, want := range []string{"no-such-product", "配置和代码内置表里都没有"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("expected the error to mention %q, got %q", want, msg)
 		}

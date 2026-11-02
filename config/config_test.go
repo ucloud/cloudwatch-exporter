@@ -363,7 +363,45 @@ project_id = "org-test"
 region = "cn-bj2"
 label_aliases = { az = "region" }
 `,
-			wantErr: `scrape[0].label_aliases[az]: target name "region" conflicts with built-in label`,
+			wantErr: `scrape[0].label_aliases[az]: target name "region" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
+		},
+		{
+			name: "label_aliases target collides with derived source_resource_id",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { az = "source_resource_id" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "source_resource_id" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
+		},
+		{
+			name: "label_aliases target collides with derived source_resource_name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { az = "source_resource_name" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "source_resource_name" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
 		},
 		{
 			name: "related_resources self reference",

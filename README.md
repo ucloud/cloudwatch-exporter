@@ -170,7 +170,7 @@ label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
 ```
 
 - 源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名（`product_key` / `resource_id` / `region` / `project_id` / `resource_name` / `resource_remark`）或关联资源派生出的 `source_resource_id` / `source_resource_name` 完全一致
-- 目标名不能是内置 label，也不能以 `__` 开头，否则启动报错
+- 目标名不能是内置 label 或关联资源派生出的 `source_resource_id` / `source_resource_name`，也不能以 `__` 开头，否则启动报错
 - ⚠️ 不要照抄 `/metrics` 上看到的 label 名：Prometheus 输出时会转义（`.` 变成 `_`），显示的名字未必是上游真实的 key。源名写错时别名会**静默失效**，启动约 30 秒后日志里会有 WARN 告诉你哪个源名没匹配上，并列出本次实际用到的 label 名
 - 未列出的 label 原样保留
 - 给 `resource_id` / `region` / `project_id` 改名会让自带 Grafana 面板查不到数据，非必要不建议改

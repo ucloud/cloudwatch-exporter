@@ -156,7 +156,7 @@ related_resources = ["ulbvserver", "eip"]
 label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
 ```
 
-源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名或 `source_resource_id` / `source_resource_name` 一致；目标名不能是内置 label，也不能以 `__` 开头。⚠️ 别照抄 `/metrics` 上的名字（`.` 会被转义成 `_`），写错会静默失效，启动约 30 秒后日志有 WARN 提示。
+源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名或 `source_resource_id` / `source_resource_name` 一致；目标名不能是内置 label 或 `source_resource_id` / `source_resource_name`，也不能以 `__` 开头。⚠️ 别照抄 `/metrics` 上的名字（`.` 会被转义成 `_`），写错会静默失效，启动约 30 秒后日志有 WARN 提示。
 
 ## 3. 启动
 

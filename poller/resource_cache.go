@@ -7,25 +7,20 @@ import (
 	"cloudwatch-exporter/client"
 )
 
-// resourceCache 资源清单缓存：productKey/projectId/region -> 资源集合。
-//
-// 供 all_resource_id=true 的 scrape 使用，由 ListAllResources 按
-// sync_resources_interval_sec 周期刷新。
-//
-// 除了资源 ID，还维护一份 ID -> 资源名的全局索引，供关联资源指标把
-// source_resource_id 翻成 source_resource_name。
+// resourceCache 资源清单缓存：（产品/项目/地域）-> 资源 ID 集合，
+// 另存一份资源 ID -> 资源名索引（供关联资源标注 source_resource_name）。
 type resourceCache struct {
-	mu    sync.RWMutex
-	items map[string]map[string]struct{}
-	// names 资源 ID -> 资源名。资源 ID 自带产品前缀（ulb-xxx / eip-xxx）且全局唯一，
-	// 所以不再按三元组分层，直接用 ID 做键即可。
-	names map[string]string
+	mu sync.RWMutex
+	// resourceIds （产品/项目/地域）-> 资源 ID 集合
+	resourceIds map[string]map[string]struct{}
+	// resourceNames 资源 ID -> 资源名（资源 ID 全局唯一，直接做键）
+	resourceNames map[string]string
 }
 
 func newResourceCache() *resourceCache {
 	return &resourceCache{
-		items: make(map[string]map[string]struct{}),
-		names: make(map[string]string),
+		resourceIds:   make(map[string]map[string]struct{}),
+		resourceNames: make(map[string]string),
 	}
 }
 
@@ -44,24 +39,21 @@ func (c *resourceCache) replace(productKey, projectId, region string, resources 
 
 	c.mu.Lock()
 	// 先清掉该键上一轮登记的名字，避免资源被删除后留下过期名字
-	for id := range c.items[key] {
-		delete(c.names, id)
+	for id := range c.resourceIds[key] {
+		delete(c.resourceNames, id)
 	}
-	c.items[key] = set
+	c.resourceIds[key] = set
 	for id, name := range fresh {
-		c.names[id] = name
+		c.resourceNames[id] = name
 	}
 	c.mu.Unlock()
 }
 
 // ids 取某个（产品, 项目, 地域）的资源 ID 列表（已排序）。
-//
-// 第二个返回值表示该键是否已同步过：false 说明资源清单还没同步出来，
-// 调用方应跳过本轮，而不是退化成「查询全部」。
-// 注意返回空列表是合法结果（该产品下确实没有资源），调用方不应把它当成「全部」。
+// 第二个返回值表示该键是否已同步过；返回空列表是合法结果。
 func (c *resourceCache) ids(productKey, projectId, region string) ([]string, bool) {
 	c.mu.RLock()
-	set, ok := c.items[resourceCacheKey(productKey, projectId, region)]
+	set, ok := c.resourceIds[resourceCacheKey(productKey, projectId, region)]
 	c.mu.RUnlock()
 	if !ok {
 		return nil, false
@@ -78,7 +70,7 @@ func (c *resourceCache) ids(productKey, projectId, region string) ([]string, boo
 // name 查资源名。资源清单没同步过、或上游没返回名字时返回 false。
 func (c *resourceCache) name(resourceId string) (string, bool) {
 	c.mu.RLock()
-	name, ok := c.names[resourceId]
+	name, ok := c.resourceNames[resourceId]
 	c.mu.RUnlock()
 	return name, ok
 }

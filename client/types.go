@@ -67,7 +67,6 @@ type MetricDef struct {
 type GetProductHighPrecisionMetricsRequest struct {
 	request.CommonBase
 	ProductKey string `json:"ProductKey"`
-	ProjectId  string `json:"ProjectId"`
 }
 
 // GetProductHighPrecisionMetricsResponse 高精度指标查询响应（复用 GetProductMetricsData）
@@ -81,7 +80,6 @@ type GetProductHighPrecisionMetricsResponse struct {
 type GetProductMetricsRequest struct {
 	request.CommonBase
 	ProductKey string `json:"ProductKey"`
-	ProjectId  string `json:"ProjectId"`
 }
 
 // GetProductMetricsResponse 获取产品指标列表响应
@@ -99,13 +97,8 @@ type GetProductMetricsData struct {
 }
 
 // ListMonitorProductRequest 获取监控产品列表请求。
-//
-// 关联资源接口要的是数字资源类型（ResourceType），而「本身没有指标」的产品无法从
-// 指标列表反推类型（典型例子：ulb 在 CloudWatch 里只有 ulbserver 有指标），
-// 必须用产品列表拿 ProductKey -> ProductType 映射。
 type ListMonitorProductRequest struct {
 	request.CommonBase
-	ProjectId string `json:"ProjectId"`
 }
 
 type ListMonitorProductResponse struct {

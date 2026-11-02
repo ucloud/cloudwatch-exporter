@@ -123,25 +123,21 @@ func (c *Client) queryInstantBatch(productKey, projectId, region string, metricI
 }
 
 // GetProductMetrics 获取产品支持的普通指标列表（含上报频率）
-func (c *Client) GetProductMetrics(ctx context.Context, productKey, projectId string) ([]MetricDef, error) {
-	req := &GetProductMetricsRequest{
-		ProductKey: productKey,
-		ProjectId:  projectId,
-	}
+func (c *Client) GetProductMetrics(ctx context.Context, productKey string) ([]MetricDef, error) {
+	req := &GetProductMetricsRequest{ProductKey: productKey}
 	req.SetAction("GetProductMetrics")
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
 	respBody := &GetProductMetricsResponse{}
 	err := c.client.InvokeAction("GetProductMetrics", req, respBody)
 	if err != nil {
-		c.log.Errorf("[ERROR] GetProductMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
-			req.ProductKey, req.ProjectId, err)
+		c.log.Errorf("[ERROR] GetProductMetrics request failed: ProductKey=%s, err=%v", req.ProductKey, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
-		c.log.Errorf("[ERROR] GetProductMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
-			req.ProductKey, req.ProjectId, respBody.RetCode, respBody.Message)
+		c.log.Errorf("[ERROR] GetProductMetrics response error: ProductKey=%s, RetCode=%d, Message=%s",
+			req.ProductKey, respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
 
@@ -149,50 +145,42 @@ func (c *Client) GetProductMetrics(ctx context.Context, productKey, projectId st
 }
 
 // GetProductHighPrecisionMetrics 获取产品高精度指标列表
-func (c *Client) GetProductHighPrecisionMetrics(ctx context.Context, productKey, projectId string) ([]MetricDef, error) {
-	req := &GetProductHighPrecisionMetricsRequest{
-		ProductKey: productKey,
-		ProjectId:  projectId,
-	}
+func (c *Client) GetProductHighPrecisionMetrics(ctx context.Context, productKey string) ([]MetricDef, error) {
+	req := &GetProductHighPrecisionMetricsRequest{ProductKey: productKey}
 	req.SetAction("GetProductHighPrecisionMetrics")
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
 	respBody := &GetProductHighPrecisionMetricsResponse{}
 	err := c.client.InvokeAction("GetProductHighPrecisionMetrics", req, respBody)
 	if err != nil {
-		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics request failed: ProductKey=%s, ProjectId=%s, err=%v",
-			req.ProductKey, req.ProjectId, err)
+		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics request failed: ProductKey=%s, err=%v", req.ProductKey, err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
-		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics response error: ProductKey=%s, ProjectId=%s, RetCode=%d, Message=%s",
-			req.ProductKey, req.ProjectId, respBody.RetCode, respBody.Message)
+		c.log.Errorf("[ERROR] GetProductHighPrecisionMetrics response error: ProductKey=%s, RetCode=%d, Message=%s",
+			req.ProductKey, respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
 	return extractMetricDefs(respBody.Data.List), nil
 }
 
-// ListMonitorProducts 获取监控产品列表，返回 ProductKey -> ProductType 映射。
-//
-// 关联资源接口的 ResourceType / RelatedResourceType 是数字类型编号，只能从产品
-// 元数据拿。不能用 GetProductMetrics 反推：产品可能「本身没有指标」（如 ulb，
-// 只有 ulbserver 有指标），那种情况下指标列表为空，反推不出类型。
-func (c *Client) ListMonitorProducts(ctx context.Context, projectId string) (map[string]int64, error) {
-	req := &ListMonitorProductRequest{ProjectId: projectId}
+// ListMonitorProducts 获取监控产品列表，返回 ProductKey -> ProductType 映射
+func (c *Client) ListMonitorProducts(ctx context.Context) (map[string]int64, error) {
+	req := &ListMonitorProductRequest{}
 	req.SetAction("ListMonitorProduct")
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
 	respBody := &ListMonitorProductResponse{}
 	err := c.client.InvokeAction("ListMonitorProduct", req, respBody)
 	if err != nil {
-		c.log.Errorf("[ERROR] ListMonitorProduct request failed: ProjectId=%s, err=%v", projectId, err)
+		c.log.Errorf("[ERROR] ListMonitorProduct request failed: err=%v", err)
 		return nil, fmt.Errorf("invoke action: %w", err)
 	}
 
 	if respBody.RetCode != 0 {
-		c.log.Errorf("[ERROR] ListMonitorProduct response error: ProjectId=%s, RetCode=%d, Message=%s",
-			projectId, respBody.RetCode, respBody.Message)
+		c.log.Errorf("[ERROR] ListMonitorProduct response error: RetCode=%d, Message=%s",
+			respBody.RetCode, respBody.Message)
 		return nil, fmt.Errorf("upstream error: RetCode=%d, Message=%s", respBody.RetCode, respBody.Message)
 	}
 
@@ -280,10 +268,9 @@ func extractMetricDefs(items []MetricListItem) []MetricDef {
 	return metrics
 }
 
-// DescribeRelatedResources 查询关联资源（单页）
-//
-// resourceType / relatedResourceType 为数字资源类型编号，由 GetProductMetrics
-// 返回的 ProductType 推导；sourceResourceIds 为空表示该类型下全部源资源。
+// DescribeRelatedResources 查询关联资源（单页）。
+// resourceType / relatedResourceType 为数字资源类型编号；
+// sourceResourceIds 为空表示该类型下全部源资源。
 func (c *Client) DescribeRelatedResources(ctx context.Context, req *DescribeRelatedResourcesRequest) (*DescribeRelatedResourcesResponse, error) {
 	req.SetAction("DescribeRelatedResources")
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
@@ -310,13 +297,8 @@ func (c *Client) DescribeRelatedResources(ctx context.Context, req *DescribeRela
 // maxRelatedPages 分页上限，防御 Total 异常导致的死循环
 const maxRelatedPages = 10000
 
-// ListRelatedResources 分页拉取关联资源，并按源资源 ID 跨页合并。
-//
-// flameapi 的 Offset/Limit/Total 作用在「扁平化的关联资源条数」上，但 Infos 是按
-// 源资源分组返回的，且它只在页内按 SourceResourceId 归并（mergeRelatedResourceInfos），
-// 所以同一个源资源会被拆到相邻页，跨页合并必须由调用方完成——这正是本函数的作用。
-//
-// 返回：源资源 ID -> 关联资源 ID 列表（已排序、去重）。
+// ListRelatedResources 分页拉取关联资源，按源资源 ID 跨页合并，
+// 返回「源资源 ID -> 关联资源 ID 列表」（已排序、去重）。
 func (c *Client) ListRelatedResources(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 	const pageSize int64 = 100
 
@@ -372,10 +354,6 @@ func (c *Client) ListRelatedResources(ctx context.Context, projectId, region str
 			}
 		}
 
-		// 按本页实际返回的关联资源条数推进偏移，避免上游单页返回不足 Limit 时漏数据。
-		// 理论上 Infos 里每条都至少带一个 ResourceIds（上游只按真实关联关系建条目），
-		// 若出现全空页说明上游行为异常：此时按 1 推进保证不会原地死循环，并告警，
-		// 否则直接 break 会把后面所有页一起丢掉。
 		if pageRelated == 0 {
 			c.log.Warnf("DescribeRelatedResources 返回了非空但无关联资源的页，按 1 推进偏移: ProjectId=%s, Region=%s, ResourceType=%d, RelatedResourceType=%d, Offset=%d, Infos=%d",
 				projectId, region, resourceType, relatedResourceType, offset, len(infos))

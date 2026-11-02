@@ -48,7 +48,7 @@ stale_multiplier = 3
 #
 # 但有些产品在库里是「下线」状态，产品列表接口（ListMonitorProduct）只返回
 # Online/Gray 的产品，永远拿不到它们 —— ulb 就是这种情况（它自己也没有指标，
-# 只有 ulbserver 有，所以从指标反推同样拿不到）。
+# 指标挂在 ulbserver 上）。
 #
 # 解析优先级：接口 > 本配置 > 代码内置（poller/builtin_product_types.go，目前内置了 ulb=11）
 # 也就是说，接口能给出类型时以接口为准；接口给不出才用这里。
@@ -130,7 +130,8 @@ all_metrics  = false
 #   注意事项：
 #     - 未列出的 label 原样保留，改别名不会影响它们
 #     - 目标名不能是内置 label（product_key / resource_id / region / project_id /
-#       resource_name / resource_remark）或以 __ 开头，否则启动报错
+#       resource_name / resource_remark）或关联资源注入的 label（source_resource_id /
+#       source_resource_name），也不能以 __ 开头，否则启动报错
 #     - 给 resource_id / region / project_id 改名会让自带 Grafana 面板查不到数据，
 #       非必要不建议改
 #     - 关联资源派生出的 source_resource_id 也能改名，写法与普通 label 相同：
