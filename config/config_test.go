@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -362,7 +363,183 @@ project_id = "org-test"
 region = "cn-bj2"
 label_aliases = { az = "region" }
 `,
-			wantErr: `scrape[0].label_aliases[az]: target name "region" conflicts with built-in label`,
+			wantErr: `scrape[0].label_aliases[az]: target name "region" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
+		},
+		{
+			name: "label_aliases target collides with derived source_resource_id",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { az = "source_resource_id" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "source_resource_id" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
+		},
+		{
+			name: "label_aliases target collides with derived source_resource_name",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { az = "source_resource_name" }
+`,
+			wantErr: `scrape[0].label_aliases[az]: target name "source_resource_name" is reserved (built-in label or related-resource label); to rename a related-resource label, put it on the left-hand side`,
+		},
+		{
+			name: "related_resources self reference",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["ulb"]
+`,
+			wantErr: `scrape[0].related_resources: "ulb" must not equal product_key`,
+		},
+		{
+			name: "related_resources duplicate",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", "eip"]
+`,
+			wantErr: `scrape[0].related_resources: duplicate product key "eip"`,
+		},
+		{
+			name: "related_resources empty entry",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", ""]
+`,
+			wantErr: `scrape[0].related_resources: product key must not be empty`,
+		},
+		{
+			name: "empty resource_id",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["", "uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: `scrape[0].resource_ids: resource id must not be empty`,
+		},
+		{
+			name: "duplicate resource_ids",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1", "uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: `scrape[0].resource_ids: duplicate resource id "uhost-1"`,
+		},
+		{
+			name: "merged related target with conflicting label_aliases",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id_2" }
+`,
+			wantErr: `scrape[1].label_aliases[source_resource_id]: "ulb_id_2" conflicts with scrape[0] ("ulb_id"); the merged related target (ulb + eip) uses scrape[0]'s alias table`,
+		},
+		{
+			name: "duplicate scrape entries",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: "scrape[1] is identical to scrape[0]; remove the duplicate",
 		},
 	}
 
@@ -379,6 +556,119 @@ label_aliases = { az = "region" }
 				t.Errorf("expected error %q, got %q", tt.wantErr, err.Error())
 			}
 		})
+	}
+}
+
+// 同一产品拆成多条（指标/资源范围不同）不算重复，只有完全相同的条目才报错
+func TestLoad_DuplicateScrape_AllowsSplitEntries(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-2"]
+metrics = ["mem"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected split entries to be allowed, got %v", err)
+	}
+}
+
+// 空 slice/map 与未配置等价：显式写 [] 和完全不写是同一份配置
+func TestValidateNoDuplicateScrape_EmptyEqualsAbsent(t *testing.T) {
+	items := []ScrapeItem{
+		{
+			ProductKey: "ulb", ResourceIds: []string{"ulb-1"}, Metrics: []string{"cpu"},
+			ProjectId: "org-a", Region: "cn-bj2", RelatedResources: []string{},
+		},
+		{
+			ProductKey: "ulb", ResourceIds: []string{"ulb-1"}, Metrics: []string{"cpu"},
+			ProjectId: "org-a", Region: "cn-bj2",
+		},
+	}
+
+	if err := validateNoDuplicateScrape(items); err == nil {
+		t.Error("expected an empty slice and an absent field to count as identical")
+	}
+}
+
+// 同一关联目标由多条配置合并时，后续条目的别名只要被生效的那份表覆盖就允许
+func TestLoad_MergedRelatedTargetAliases_ConsistentAllowed(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id", "az" = "zone" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "az" = "zone" }
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected consistent aliases to be allowed, got %v", err)
+	}
+}
+
+// 合并目标的后续条目里，生效表没有的别名不算冲突（它仍作用于该条目独有的关联目标）
+func TestLoad_MergedRelatedTargetAliases_ExtraAliasAllowed(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", "fip"]
+label_aliases = { "fip_tag" = "fip_out" }
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected an extra alias on the later entry to be allowed, got %v", err)
 	}
 }
 
@@ -605,6 +895,191 @@ region = "cn-bj2"
 	}
 	if len(cfg.Scrape[0].ResourceIds) != 0 {
 		t.Errorf("expected empty resource_ids, got %v", cfg.Scrape[0].ResourceIds)
+	}
+}
+
+func TestLoad_RelatedResources(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["ulb_..."]
+
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["ulbserver", "eip"]
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	got := cfg.Scrape[0].RelatedResources
+	if len(got) != 2 || got[0] != "ulbserver" || got[1] != "eip" {
+		t.Errorf("expected related_resources [ulbserver eip], got %v", got)
+	}
+}
+
+func TestLoad_RelatedResources_Empty(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["ulb_..."]
+
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	cfg, err := Load(tmpFile)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.Scrape[0].RelatedResources) != 0 {
+		t.Errorf("expected no related_resources, got %v", cfg.Scrape[0].RelatedResources)
+	}
+}
+
+// 产品类型兜底：product_key -> 数字类型
+func TestLoad_ProductTypes(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[product_types]
+ulb = 11
+nlb = 365
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+`
+
+	cfg, err := Load(createTempConfig(t, content))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	if len(cfg.ProductTypes) != 2 {
+		t.Fatalf("expected 2 product types, got %v", cfg.ProductTypes)
+	}
+	if cfg.ProductTypes["ulb"] != 11 {
+		t.Errorf("expected ulb=11, got %d", cfg.ProductTypes["ulb"])
+	}
+	if cfg.ProductTypes["nlb"] != 365 {
+		t.Errorf("expected nlb=365, got %d", cfg.ProductTypes["nlb"])
+	}
+}
+
+// 不配 product_types 时应为空，且不影响加载
+func TestLoad_ProductTypes_Empty(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+	cfg, err := Load(createTempConfig(t, content))
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	if len(cfg.ProductTypes) != 0 {
+		t.Errorf("expected no product types, got %v", cfg.ProductTypes)
+	}
+}
+
+// 产品类型兜底的校验：标识非空、类型为正整数
+func TestLoad_ProductTypes_ValidationErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		productType string
+		wantErr     string
+	}{
+		{
+			name:        "类型为 0",
+			productType: `ulb = 0`,
+			wantErr:     "product_types.ulb: product type must be a positive integer, got 0",
+		},
+		{
+			name:        "类型为负数",
+			productType: `ulb = -1`,
+			wantErr:     "product_types.ulb: product type must be a positive integer, got -1",
+		},
+		{
+			name:        "标识为空",
+			productType: `"" = 11`,
+			wantErr:     "product_types: product key must not be empty",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+
+[credential]
+public_key = "pk"
+private_key = "sk"
+
+[product_types]
+` + tt.productType + `
+
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+
+			_, err := Load(createTempConfig(t, content))
+			if err == nil {
+				t.Fatal("expected a validation error")
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("expected error containing %q, got %q", tt.wantErr, err.Error())
+			}
+		})
 	}
 }
 

@@ -39,10 +39,31 @@ compress      = false
 [poller]
 # 过期倍数，超过 采集间隔 * multiplier 未更新则停止暴露
 stale_multiplier = 3
+# 资源清单、指标定义与关联关系的刷新周期，单位秒
+sync_resources_interval_sec = 600
+
+# =============================================================================
+# 产品类型兜底（可选）：产品标识 -> 数字资源类型
+#
+# 关联资源接口（DescribeRelatedResources）要的是数字类型，而 exporter 配置里写的是
+# 产品标识，中间需要一次映射。正常情况这个映射由接口给出，无需配置。
+#
+# 但有些产品在库里是「下线」状态，产品列表接口（ListMonitorProduct）只返回
+# Online/Gray 的产品，永远拿不到它们 —— ulb 就是这种情况（它自己也没有指标，
+# 指标挂在 ulbvserver 上）。
+#
+# 解析优先级：接口 > 本配置 > 代码内置（cache/product.go，目前内置了 ulb=11）
+# 也就是说，接口能给出类型时以接口为准；接口给不出才用这里。
+#
+# 示例：
+# [product_types]
+# ulb = 11
+# =============================================================================
 
 # =============================================================================
 # 采集配置，可配置多个 [[scrape]]
-# 轮询间隔由 GetProductMetrics API 返回的指标上报频率（FrequencyMs）自动决定
+# 轮询间隔由 GetProductMetrics API 返回的指标上报频率（FrequencyMs）自动决定，
+# 频率变化或新增频率会自动跟上
 # =============================================================================
 
 [[scrape]]
@@ -61,10 +82,43 @@ metrics      = ["uhost_cpu_used"]
 # 设为 true 则导出所有指标，此时 metrics 可不填
 all_metrics  = false
 # -----------------------------------------------------------------------------
+# 关联资源（可选）：把「源资源关联到的资源」的监控指标一并采集
+#
+#   场景：ulb 自身没有监控指标，指标挂在它下面的 ulbvserver / eip 上。
+#   这里配置关联资源的产品标识，exporter 会通过 DescribeRelatedResources
+#   查出每个源资源关联到的这些资源，并采集它们的监控指标。
+#
+# related_resources = ["ulbvserver", "eip"]
+#
+#   说明：
+#     - 关联资源取该产品的「全部指标」（由指标列表接口自动获取），
+#       不需要另外配置 metrics
+#     - 源资源范围沿用本 [[scrape]] 的 resource_ids / all_resource_id
+#     - 关联资源的指标会带一个 source_resource_id label，值为所属源资源 ID，
+#       便于 sum by (source_resource_id) 按源资源（如 ulb）聚合查看；
+#       这个名字可以用下面的 label_aliases 改（如改成 ulb_id）
+#     - 同时还会带一个 source_resource_name label，值为源资源的名字（如 ulb 的名字），
+#       省得再拿 ID 去别处对照。名字来自资源清单接口：配了 related_resources 的源 scrape
+#       会拉一次资源清单（不论用 all_resource_id 还是显式 resource_ids），所以两种模式下
+#       都有这个 label；没拉到名字时不写它（不写空串，理由同下）。同样可用 label_aliases 改名
+#     - 用显式 resource_ids 时，拉回的清单还会用来校验配置的 ID 是否存在，
+#       配错（写了不存在的资源）会打 WARN 提示，避免静默查不到数据
+#     - 每个（源产品, 项目, 地域, 关联产品）派生一个采集目标：
+#       同一关联产品被多个源产品关联时（如 ulb 和 nlb 都配了 eip），各采各的，
+#       同一资源会带各自的 source_resource_id 出现在多组序列里；
+#       同一个源产品下多个源资源关联到同一关联资源时，按源资源 ID 排序取第一个作为归属；
+#       同一源产品拆成多条 [[scrape]] 时，源资源范围取并集，只调一次关联资源接口
+#     - 关联关系按 sync_resources_interval_sec 周期刷新；刷新失败时保留上一份，
+#       不会把已有序列清空
+#     - project_id 传字符串即可，网关会转成对应的整形
+#     - 不配置 related_resources 时，采集行为与之前完全一致
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
 # label 别名（可选）：把 label 名改成你期望的名字
 #   语法：源 label 名 = 输出 label 名
 #
-#   源名必须与「上游 TagMap 的 key」或「内置 label 名」完全一致（大小写敏感）。
+#   源名必须与「上游 TagMap 的 key」、「内置 label 名」或「关联资源派生出的
+#   source_resource_id / source_resource_name」完全一致（大小写敏感）。
 #
 #   ⚠ 不要直接照抄 /metrics 上看到的 label 名。Prometheus 输出时会对 label 名做转义
 #     （例如 `.` 变成 `_`），/metrics 上显示的名字未必是上游真实的 key。例如：
@@ -80,7 +134,16 @@ all_metrics  = false
 #   注意事项：
 #     - 未列出的 label 原样保留，改别名不会影响它们
 #     - 目标名不能是内置 label（product_key / resource_id / region / project_id /
-#       resource_name / resource_remark）或以 __ 开头，否则启动报错
+#       resource_name / resource_remark）或关联资源注入的 label（source_resource_id /
+#       source_resource_name），也不能以 __ 开头，否则启动报错
 #     - 给 resource_id / region / project_id 改名会让自带 Grafana 面板查不到数据，
 #       非必要不建议改
+#     - 关联资源派生出的 source_resource_id 也能改名，写法与普通 label 相同：
+#         label_aliases = { "source_resource_id" = "ulb_id" }
+#       source_resource_name 同理：
+#         label_aliases = { "source_resource_name" = "ulb_name" }
+#       注意它们配在「源 scrape」上，但作用在派生出的关联资源序列上；每个源产品派生的
+#       目标各自继承自己源上的别名，互不影响。同一源产品拆成多条 [[scrape]] 时，合并出的
+#       那个目标用第一条配置的别名表：后续条目把同一个源名改成别的名字会启动报错，
+#       多出来的别名则只作用于该条目自己的采集和它独有的关联目标
 # -----------------------------------------------------------------------------

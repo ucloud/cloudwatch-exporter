@@ -31,45 +31,20 @@ func (c *UCloudCollector) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect 实现 prometheus.Collector 接口（每次 scrape 时调用）
 func (c *UCloudCollector) Collect(ch chan<- prometheus.Metric) {
-	samples := c.store.GetAll()
-
-	for _, sample := range samples {
-		// 构建指标名
-		metricName := sample.Metric
-
-		// label 名与值已在写入 store 时定稿，这里只负责排序输出
-		labels := sample.Labels
-
-		labelKeys := make([]string, 0, len(labels))
-		for k := range labels {
+	for _, sample := range c.store.GetAll() {
+		labelKeys := make([]string, 0, len(sample.Labels))
+		for k := range sample.Labels {
 			labelKeys = append(labelKeys, k)
 		}
-		// 排序 label keys 确保同一指标名的 label 顺序一致（Prometheus 要求）
 		sort.Strings(labelKeys)
 
 		labelValues := make([]string, len(labelKeys))
 		for i, k := range labelKeys {
-			labelValues[i] = labels[k]
+			labelValues[i] = sample.Labels[k]
 		}
 
-		// 构建 Desc
-		desc := prometheus.NewDesc(
-			metricName,           // 指标名
-			"Cloud cloud metric", // help
-			labelKeys,
-			nil, // constLabels
-		)
-
-		// 创建 Metric（Gauge 类型）
-		metric := prometheus.MustNewConstMetric(
-			desc,
-			prometheus.GaugeValue,
-			sample.Value,
-			labelValues...,
-		)
-
-		// 带时间戳的 Metric（Unix 秒时间戳转 time.Time）
-		timestamp := time.Unix(sample.Timestamp, 0)
-		ch <- prometheus.NewMetricWithTimestamp(timestamp, metric)
+		desc := prometheus.NewDesc(sample.Metric, "Cloud cloud metric", labelKeys, nil)
+		metric := prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, sample.Value, labelValues...)
+		ch <- prometheus.NewMetricWithTimestamp(time.Unix(sample.Timestamp, 0), metric)
 	}
 }
