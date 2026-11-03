@@ -1110,7 +1110,7 @@ func TestPollOnce_RelatedResourcesSyncedEmptyNoWarn(t *testing.T) {
 	}
 }
 
-// 运行中新增指标：每个轮询周期按该产品最新指标定义检查一次，自动开始采集
+// 运行中新增指标：每个轮询周期从缓存重新拉频率分组，自动开始采集
 func TestPoller_PicksUpNewMetricAtRuntime(t *testing.T) {
 	queried := make(chan string, 64)
 	mock := &mockClient{
@@ -1139,12 +1139,49 @@ func TestPoller_PicksUpNewMetricAtRuntime(t *testing.T) {
 
 	waitForMetric(t, queried, "eip_inbw")
 
-	// 运行中新增一个指标：下一轮 check 到变化后自动采集
+	// 运行中新增一个指标：下一轮自动采集
 	meta.setMetricDefs("eip", []client.MetricDef{
 		{Metric: "eip_inbw", FrequencyMs: 1000},
 		{Metric: "eip_outbw", FrequencyMs: 1000},
 	})
 	waitForMetric(t, queried, "eip_outbw")
+}
+
+// 运行中新增上报频率（新频率组）也会自动开始采集
+func TestPoller_PicksUpNewFrequencyAtRuntime(t *testing.T) {
+	queried := make(chan string, 64)
+	mock := &mockClient{
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			for _, info := range metricInfos {
+				select {
+				case queried <- info.Metric:
+				default:
+				}
+			}
+			return &client.QueryInstantResponse{}, nil
+		},
+	}
+	p, meta := newTestPoller(mock, &config.Config{
+		DataSource: config.DataSourceConfig{Concurrency: 1},
+		Scrape: []config.ScrapeItem{{
+			ProductKey: "eip", ResourceIds: []string{"eip-1"}, AllMetrics: true,
+			ProjectId: "org-a", Region: "cn-bj2",
+		}},
+	})
+	meta.metricDefs["eip"] = []client.MetricDef{{Metric: "eip_inbw", FrequencyMs: 60000}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.Start(ctx)
+
+	waitForMetric(t, queried, "eip_inbw")
+
+	// 新增一个更高频率的指标：新频率组应自动开始采集
+	meta.setMetricDefs("eip", []client.MetricDef{
+		{Metric: "eip_inbw", FrequencyMs: 60000},
+		{Metric: "eip_pps", FrequencyMs: 1000},
+	})
+	waitForMetric(t, queried, "eip_pps")
 }
 
 // waitForMetric 等待某个指标被查询到
@@ -1232,7 +1269,7 @@ func TestPollOnce_RelatedResourceIds(t *testing.T) {
 	key := "ulb/org-a/cn-bj2/eip"
 	meta.setRelatedResources(key, []string{"eip-1", "eip-2"})
 
-	// 用真实派生的关联目标；指标平时由 pollLoop 按频率组填进 item
+	// 用真实派生的关联目标；指标平时由 pollTarget 按频率组填进 item
 	target := relatedTargetForTest(t, meta, key)
 	target.Item.Metrics = []string{"eip_bandwidth"}
 

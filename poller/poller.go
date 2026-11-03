@@ -2,7 +2,6 @@ package poller
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -109,70 +108,45 @@ func (p *Poller) Stop() {
 	p.wg.Wait()
 }
 
-// startTargetLoops 取指标频率分组并为每个频率组启动一个轮询循环
+// pollTickInterval 调度检查间隔；轮询间隔最小 1s，所以每秒检查一次各频率组是否到期
+const pollTickInterval = time.Second
+
+// startTargetLoops 启动某个目标的轮询
 func (p *Poller) startTargetLoops(ctx context.Context, target cache.Target, workChan chan<- workItem) {
-	groups, err := p.meta.MetricGroups(ctx, target.Item)
-	if err != nil {
-		p.log.Errorf(" fetch metrics for %s failed: %v", target.Item.ProductKey, err)
-	}
-	if len(groups) == 0 {
-		p.log.Warnf(" no metrics resolved for %s", target.Item.ProductKey)
-		return
-	}
-
-	for _, group := range groups {
-		p.wg.Add(1)
-		go func() {
-			defer p.wg.Done()
-			p.pollLoop(ctx, target, group, workChan)
-		}()
-	}
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		p.pollTarget(ctx, target, workChan)
+	}()
 }
 
-// checkMetricsChanged 实时检查该上报频率的指标是否有变化（按该产品最新指标定义）；
-// 有新增/删除时返回最新指标列表，没变化时原样返回
-func (p *Poller) checkMetricsChanged(ctx context.Context, item config.ScrapeItem, freqMs int32, current []string) []string {
-	groups, err := p.meta.MetricGroups(ctx, item)
-	if err != nil {
-		return current
-	}
-
-	latest := metricsForFrequency(groups, freqMs)
-	if slices.Equal(latest, current) {
-		return current
-	}
-	p.log.Infof(" %s: 上报频率 %dms 的指标有变化，按最新指标定义采集: %v", item.ProductKey, freqMs, latest)
-	return latest
-}
-
-// metricsForFrequency 取某个上报频率下的指标
-func metricsForFrequency(groups []cache.MetricGroup, freqMs int32) []string {
-	for _, group := range groups {
-		if group.FrequencyMs == freqMs {
-			return group.Metrics
-		}
-	}
-	return nil
-}
-
-// pollLoop 单个频率组的轮询循环
-func (p *Poller) pollLoop(ctx context.Context, target cache.Target, group cache.MetricGroup, workChan chan<- workItem) {
-	ticker := time.NewTicker(time.Duration(group.IntervalSec) * time.Second)
-	defer ticker.Stop()
-
-	metrics := group.Metrics
+// pollTarget 单个目标的轮询调度：每轮从元数据缓存拉取该采集项的指标频率分组，
+// 采集到期的频率组；新增频率组、指标频率变化都会自动跟上
+func (p *Poller) pollTarget(ctx context.Context, target cache.Target, workChan chan<- workItem) {
+	lastPoll := make(map[int32]time.Time) // 上报频率 -> 上次采集时间
+	lastCount := -1                       // 上一轮的频率组数量，只在数量变化时告警
 	for {
-		// 检查该频率的指标是否发生变化，按该产品最新指标定义来
-		metrics = p.checkMetricsChanged(ctx, target.Item, group.FrequencyMs, metrics)
-		if len(metrics) > 0 {
+		now := time.Now()
+		groups, err := p.meta.MetricGroups(ctx, target.Item)
+		if len(groups) == 0 && lastCount != 0 {
+			p.log.Debugf(" %s: 没有可采集的频率组: %v", target.Item.ProductKey, err)
+		}
+		lastCount = len(groups)
+
+		for _, group := range groups {
+			if now.Sub(lastPoll[group.FrequencyMs]) < time.Duration(group.IntervalSec)*time.Second {
+				continue
+			}
+			lastPoll[group.FrequencyMs] = now
+
 			groupTarget := target
-			groupTarget.Item.Metrics = metrics
+			groupTarget.Item.Metrics = group.Metrics
 			groupTarget.Item.AllMetrics = false
 			p.pollOnce(ctx, groupTarget, group.IntervalSec, workChan)
 		}
 
 		select {
-		case <-ticker.C:
+		case <-time.After(pollTickInterval):
 		case <-ctx.Done():
 			return
 		}
