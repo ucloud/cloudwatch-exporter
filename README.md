@@ -154,6 +154,7 @@ related_resources = ["ulbvserver", "eip"]
 
 - 关联资源取该产品的**全部指标**（自动获取），不需要另外配 `metrics`
 - 源资源范围沿用本 `[[scrape]]` 的 `resource_ids` / `all_resource_id`
+- 每个（源产品, 项目, 地域, 关联产品）派生一个采集目标：同一关联产品被多个源产品引用时各采各的，同一资源会带各自的 `source_resource_id` 出现在多组序列里
 - 关联资源的序列会额外带上 `source_resource_id`（所属源资源 ID）和 `source_resource_name`（源资源名）两个标签，便于 `sum by (source_resource_id)` 按源资源聚合查看
 - 这两个标签也能用 `label_aliases` 改名，配置写在源 `[[scrape]]` 上：
 

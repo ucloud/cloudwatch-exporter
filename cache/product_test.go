@@ -1,4 +1,4 @@
-package poller
+package cache
 
 import (
 	"context"
@@ -6,17 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"go.uber.org/zap"
-
 	"cloudwatch-exporter/client"
+	"cloudwatch-exporter/config"
 )
 
-// newTestProductCache 构造一个不带配置兜底的 productCache
-func newTestProductCache(mock *mockClient) *productCache {
-	return newProductCache(mock, zap.NewNop().Sugar())
-}
-
-// refresh 只拉一次接口，结果按 productKey 存一份
+// sync 只拉一次接口，结果按 productKey 存一份
 func TestProductCache_PullOncePerRefresh(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
@@ -25,8 +19,8 @@ func TestProductCache_PullOncePerRefresh(t *testing.T) {
 			return map[string]int64{"ulb": 11, "gray-product": 77}, nil
 		},
 	}
-	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), nil)
+	c := newTestCache(mock, nil)
+	c.products.sync(context.Background())
 
 	if calls != 1 {
 		t.Fatalf("expected exactly one ListMonitorProduct call, got %d", calls)
@@ -39,32 +33,13 @@ func TestProductCache_PullOncePerRefresh(t *testing.T) {
 		{"ulb", 11},
 		{"gray-product", 77}, // 灰度产品由网关按调用方公司过滤，能拿到就不能丢
 	} {
-		got, err := p.products.typeFor(tc.productKey)
+		got, err := c.products.typeFor(tc.productKey)
 		if err != nil {
 			t.Fatalf("unexpected error for %s: %v", tc.productKey, err)
 		}
 		if got != tc.want {
 			t.Errorf("expected %s=%d, got %d", tc.productKey, tc.want, got)
 		}
-	}
-}
-
-// 接口报错时不 panic，直接走配置/内置兜底（另有 TestProductCache_APIFailureFallsThroughToFallbacks）
-func TestProductCache_RefreshToleratesAPIError(t *testing.T) {
-	mock := &mockClient{
-		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
-			return nil, context.DeadlineExceeded
-		},
-	}
-	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), map[string]int64{"eip": 10})
-
-	got, err := p.products.typeFor("eip")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got != 10 {
-		t.Errorf("expected eip=10 from config, got %d", got)
 	}
 }
 
@@ -79,13 +54,13 @@ func TestProductCache_RefreshKeepsPreviousWhenAllFail(t *testing.T) {
 			return map[string]int64{"ulb": 11}, nil
 		},
 	}
-	p := newRelatedTestPoller(t, mock, nil)
-	p.products.refresh(context.Background(), nil)
+	c := newTestCache(mock, nil)
+	c.products.sync(context.Background())
 
 	fail = true
-	p.products.refresh(context.Background(), nil)
+	c.products.sync(context.Background())
 
-	got, err := p.products.typeFor("ulb")
+	got, err := c.products.typeFor("ulb")
 	if err != nil {
 		t.Fatalf("expected the previous mapping to survive, got %v", err)
 	}
@@ -140,10 +115,10 @@ func TestProductCache_Priority(t *testing.T) {
 					return tt.apiTypes, nil
 				},
 			}
-			c := newTestProductCache(mock)
-			c.refresh(context.Background(), tt.configured)
+			c := newTestCache(mock, &config.Config{ProductTypes: tt.configured})
+			c.products.sync(context.Background())
 
-			got, err := c.typeFor(tt.productKey)
+			got, err := c.products.typeFor(tt.productKey)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -161,10 +136,10 @@ func TestProductCache_APIFailureFallsThroughToFallbacks(t *testing.T) {
 			return nil, errors.New("gateway down")
 		},
 	}
-	c := newTestProductCache(mock)
-	c.refresh(context.Background(), map[string]int64{"ulb": 99})
+	c := newTestCache(mock, &config.Config{ProductTypes: map[string]int64{"ulb": 99}})
+	c.products.sync(context.Background())
 
-	got, err := c.typeFor("ulb")
+	got, err := c.products.typeFor("ulb")
 	if err != nil {
 		t.Fatalf("expected the config fallback to answer, got %v", err)
 	}
@@ -173,7 +148,7 @@ func TestProductCache_APIFailureFallsThroughToFallbacks(t *testing.T) {
 	}
 }
 
-// 解析在 refresh 里做完：typeFor 不调任何接口
+// 解析在 sync 里做完：typeFor 不调任何接口
 func TestProductCache_TypeForDoesNotCallAPI(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
@@ -186,12 +161,12 @@ func TestProductCache_TypeForDoesNotCallAPI(t *testing.T) {
 			return nil, nil
 		},
 	}
-	c := newTestProductCache(mock)
-	c.refresh(context.Background(), nil)
+	c := newTestCache(mock, nil)
+	c.products.sync(context.Background())
 
 	afterRefresh := calls
 	for i := 0; i < 3; i++ {
-		if _, err := c.typeFor("ulb"); err != nil {
+		if _, err := c.products.typeFor("ulb"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
@@ -207,10 +182,10 @@ func TestProductCache_ErrorWhenNothingFound(t *testing.T) {
 			return map[string]int64{"eip": 10}, nil
 		},
 	}
-	c := newTestProductCache(mock)
-	c.refresh(context.Background(), nil)
+	c := newTestCache(mock, nil)
+	c.products.sync(context.Background())
 
-	_, err := c.typeFor("no-such-product")
+	_, err := c.products.typeFor("no-such-product")
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -219,5 +194,26 @@ func TestProductCache_ErrorWhenNothingFound(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Errorf("expected the error to mention %q, got %q", want, msg)
 		}
+	}
+}
+
+// 产品列表只拉一次：多个项目也只调一次接口
+func TestProductCache_RefreshCallsAPIOnce(t *testing.T) {
+	calls := 0
+	mock := &mockClient{
+		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
+			calls++
+			return map[string]int64{"ulb": 11}, nil
+		},
+	}
+	items := []config.ScrapeItem{
+		{ProductKey: "ulb", ProjectId: "org-b", Region: "cn-bj2", RelatedResources: []string{"eip"}},
+		{ProductKey: "nlb", ProjectId: "org-a", Region: "cn-bj2", RelatedResources: []string{"eip"}},
+	}
+	c := newTestCache(mock, &config.Config{Scrape: items})
+	c.syncAll(context.Background())
+
+	if calls != 1 {
+		t.Errorf("expected exactly 1 ListMonitorProduct call, got %d", calls)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"cloudwatch-exporter/cache"
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/collector"
 	"cloudwatch-exporter/config"
@@ -54,13 +55,20 @@ func main() {
 		cloudlog.Log().Fatalf("create client: %v", err)
 	}
 
-	// 创建存储和轮询器
-	store := poller.NewStore()
-	poll := poller.NewPoller(cli, store, cfg.Scrape, cfg.Poller.StaleMultiplier, cfg.DataSource.Concurrency, cfg.Poller.SyncResourcesIntervalSec, cfg.ProductTypes, cloudlog.Log())
-
-	// 启动后台轮询
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+
+	// 元数据缓存：按依赖顺序首次同步，随后定期同步
+	meta := cache.New(cli, cfg, cloudlog.Log())
+	meta.Init(ctx)
+	meta.Start(ctx)
+	defer meta.Stop()
+
+	// 创建存储和采集器
+	store := poller.NewStore()
+	poll := poller.NewPoller(cli, meta, store, cfg, cloudlog.Log())
+
+	// 启动后台轮询
 	poll.Start(ctx)
 	cloudlog.Log().Infof("poller started with %d scrape items", len(cfg.Scrape))
 

@@ -1,4 +1,4 @@
-package poller
+package cache
 
 import (
 	"context"
@@ -9,10 +9,10 @@ import (
 	"cloudwatch-exporter/client"
 )
 
-// metricCache 指标定义缓存：ProductKey -> 指标定义列表（含上报频率）。
+// metricCache 指标定义缓存：productKey -> 指标定义列表（含上报频率），按需拉取
 type metricCache struct {
-	cli Client
-	log *zap.SugaredLogger
+	client Client
+	log    *zap.SugaredLogger
 
 	mu sync.RWMutex
 	// metricDefs 产品标识 -> 指标定义列表
@@ -20,36 +20,44 @@ type metricCache struct {
 }
 
 func newMetricCache(cli Client, log *zap.SugaredLogger) *metricCache {
-	return &metricCache{
-		cli:        cli,
-		log:        log,
-		metricDefs: make(map[string][]client.MetricDef),
-	}
+	return &metricCache{client: cli, log: log, metricDefs: make(map[string][]client.MetricDef)}
 }
 
-// get 取产品的指标定义（普通 + 高精度合并）
-func (c *metricCache) get(ctx context.Context, productKey string) ([]client.MetricDef, error) {
-	c.mu.RLock()
-	cached, ok := c.metricDefs[productKey]
-	c.mu.RUnlock()
-	if ok {
-		return cached, nil
+// getOrFetch 取产品的指标定义（普通 + 高精度合并），首次调用时拉取
+func (c *metricCache) getOrFetch(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+	if defs, ok := c.get(productKey); ok {
+		return defs, nil
 	}
 
-	defs, err := c.cli.GetProductMetrics(ctx, productKey)
+	defs, err := c.client.GetProductMetrics(ctx, productKey)
 	if err != nil {
 		return nil, err
 	}
-	if highPrecision, err := c.cli.GetProductHighPrecisionMetrics(ctx, productKey); err != nil {
+	if highPrecision, err := c.client.GetProductHighPrecisionMetrics(ctx, productKey); err != nil {
 		c.log.Errorf(" fetch high precision metrics for %s failed: %v, using regular metrics only", productKey, err)
 	} else {
 		defs = mergeMetricDefs(defs, highPrecision)
 	}
 
-	c.mu.Lock()
-	c.metricDefs[productKey] = defs
-	c.mu.Unlock()
+	c.put(productKey, defs)
 	return defs, nil
+}
+
+// get 取缓存的指标定义
+func (c *metricCache) get(productKey string) ([]client.MetricDef, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	defs, ok := c.metricDefs[productKey]
+	return defs, ok
+}
+
+// put 写入指标定义
+func (c *metricCache) put(productKey string, defs []client.MetricDef) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.metricDefs[productKey] = defs
 }
 
 // mergeMetricDefs 合并普通指标与高精度指标，同名指标以普通指标为准

@@ -457,6 +457,46 @@ related_resources = ["eip", ""]
 `,
 			wantErr: `scrape[0].related_resources: product key must not be empty`,
 		},
+		{
+			name: "duplicate resource_ids",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1", "uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: `scrape[0].resource_ids: duplicate resource id "uhost-1"`,
+		},
+		{
+			name: "duplicate scrape entries",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: "scrape[1] is identical to scrape[0]; remove the duplicate",
+		},
 	}
 
 	for _, tt := range tests {
@@ -472,6 +512,53 @@ related_resources = ["eip", ""]
 				t.Errorf("expected error %q, got %q", tt.wantErr, err.Error())
 			}
 		})
+	}
+}
+
+// 同一产品拆成多条（指标/资源范围不同）不算重复，只有完全相同的条目才报错
+func TestLoad_DuplicateScrape_AllowsSplitEntries(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["uhost-2"]
+metrics = ["mem"]
+project_id = "org-test"
+region = "cn-bj2"
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected split entries to be allowed, got %v", err)
+	}
+}
+
+// 空 slice/map 与未配置等价：显式写 [] 和完全不写是同一份配置
+func TestValidateNoDuplicateScrape_EmptyEqualsAbsent(t *testing.T) {
+	items := []ScrapeItem{
+		{
+			ProductKey: "ulb", ResourceIds: []string{"ulb-1"}, Metrics: []string{"cpu"},
+			ProjectId: "org-a", Region: "cn-bj2", RelatedResources: []string{},
+		},
+		{
+			ProductKey: "ulb", ResourceIds: []string{"ulb-1"}, Metrics: []string{"cpu"},
+			ProjectId: "org-a", Region: "cn-bj2",
+		},
+	}
+
+	if err := validateNoDuplicateScrape(items); err == nil {
+		t.Error("expected an empty slice and an absent field to count as identical")
 	}
 }
 

@@ -80,9 +80,7 @@ func (s *Store) Prune() {
 	}
 }
 
-// seriesKey 生成唯一键：指标名 + 全部 label 名值对。
-// 该键与对外暴露的序列身份（Prometheus 的 指标名 + label 名 + label 值）完全一致，
-// 因此「对外相同」必然「内部相同」，「对外不同」必然「内部不同」。
+// seriesKey 生成唯一键：指标名 + 全部 label 名值对，与对外暴露的序列身份一致。
 func seriesKey(metric string, labels map[string]string) string {
 	keys := make([]string, 0, len(labels))
 	for k := range labels {
@@ -90,8 +88,7 @@ func seriesKey(metric string, labels map[string]string) string {
 	}
 	sort.Strings(keys)
 
-	// 用长度前缀而非分隔符拼接：label 值可能包含任意字符（如 resource_remark 是自由文本），
-	// 固定分隔符会让不同的 label 集合拼出同一个键。
+	// 用长度前缀而非分隔符拼接，label 值可能包含任意字符
 	var b strings.Builder
 	writePart := func(s string) {
 		b.WriteString(strconv.Itoa(len(s)))

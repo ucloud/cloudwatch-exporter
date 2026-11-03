@@ -40,7 +40,7 @@ var reservedLabelNames = func() map[string]struct{} {
 	return m
 }()
 
-// labelNamePattern 合法 label 名（不限大小写，上游 key 原样透传，需照原样书写才能匹配）
+// labelNamePattern 合法 label 名（不限大小写，上游 key 原样透传）
 const labelNamePattern = `^[a-zA-Z_][a-zA-Z0-9_]*$`
 
 var labelNameRe = regexp.MustCompile(labelNamePattern)
@@ -53,7 +53,7 @@ type Config struct {
 	Log        *LogOptions      `toml:"log"`
 	Scrape     []ScrapeItem     `toml:"scrape"`
 	// ProductTypes 产品类型的配置兜底：product_key -> 数字类型（如 ulb = 11）。
-	// 优先级：接口 > 本配置 > 代码内置（见 poller/builtin_product_types.go）。
+	// 优先级：接口 > 本配置 > 代码内置（见 cache/product.go）。
 	ProductTypes map[string]int64 `toml:"product_types"`
 }
 
@@ -116,12 +116,17 @@ type ScrapeItem struct {
 	Tags          map[string][]string `toml:"tags"`
 	ProjectId     string              `toml:"project_id"`
 	Region        string              `toml:"region"`
-	// RelatedResources 关联资源的产品标识列表，如 ["ulbserver", "eip"]。
+	// RelatedResources 关联资源的产品标识列表，如 ["ulbvserver", "eip"]。
 	// 非空时会把「源资源关联到的这些资源」一并采集（取关联产品的全部指标）。
 	RelatedResources []string `toml:"related_resources"`
 	// LabelAliases label 别名映射：源 label 名 -> 输出 label 名。
 	// 源名需与上游 TagMap 的 key 或内置 label 名完全一致（大小写敏感）。
 	LabelAliases map[string]string `toml:"label_aliases"`
+}
+
+// ScrapeKey 采集项标识：产品/项目/地域
+func ScrapeKey(productKey, projectId, region string) string {
+	return productKey + "/" + projectId + "/" + region
 }
 
 // Load 从文件加载配置，应用默认值并校验
@@ -219,6 +224,9 @@ func (c *Config) Validate() error {
 		if len(item.Metrics) == 0 && !item.AllMetrics {
 			return fmt.Errorf("scrape[%d].metrics is required when all_metrics=false", i)
 		}
+		if err := validateResourceIds(i, item.ResourceIds); err != nil {
+			return err
+		}
 		if err := validateLabelAliases(i, item.LabelAliases); err != nil {
 			return err
 		}
@@ -227,10 +235,39 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := validateNoDuplicateScrape(c.Scrape); err != nil {
+		return err
+	}
+
 	if err := validateProductTypes(c.ProductTypes); err != nil {
 		return err
 	}
 
+	return nil
+}
+
+// validateResourceIds 校验 resource_ids 没有重复项
+func validateResourceIds(idx int, ids []string) error {
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			return fmt.Errorf("scrape[%d].resource_ids: duplicate resource id %q", idx, id)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+// validateNoDuplicateScrape 校验有没有完全相同的 [[scrape]] 条目
+func validateNoDuplicateScrape(items []ScrapeItem) error {
+	firstIdx := make(map[string]int, len(items))
+	for i, item := range items {
+		key := fmt.Sprintf("%+v", item)
+		if first, ok := firstIdx[key]; ok {
+			return fmt.Errorf("scrape[%d] is identical to scrape[%d]; remove the duplicate", i, first)
+		}
+		firstIdx[key] = i
+	}
 	return nil
 }
 
@@ -277,7 +314,7 @@ func validateLabelAliases(idx int, aliases map[string]string) error {
 		return nil
 	}
 
-	// 排序源名，保证报错信息稳定（map 遍历顺序随机）
+	// 排序源名，使报错信息稳定
 	sources := make([]string, 0, len(aliases))
 	for src := range aliases {
 		sources = append(sources, src)

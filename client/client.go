@@ -21,7 +21,7 @@ import (
 var queryInstantBatchTotal = prometheus.NewCounterVec(
 	prometheus.CounterOpts{
 		Name: "cloudwatch_query_instant_batch_total",
-		Help: "Total number of QueryInstant (queryInstantBatch) API calls.",
+		Help: "Total number of QueryLatestMetricData (QueryInstant) API calls.",
 	},
 	[]string{"result"}, // "success" or "error"
 )
@@ -37,12 +37,10 @@ var describeRelatedResourcesTotal = prometheus.NewCounterVec(
 
 // Client 封装 UCloud SDK 的通用网关调用
 type Client struct {
-	client   *ucloud.Client
-	cfg      *ucloud.Config
-	cred     *auth.Credential
-	endpoint string
-	timeout  time.Duration
-	log      *zap.SugaredLogger
+	client *ucloud.Client
+	cfg    *ucloud.Config
+	cred   *auth.Credential
+	log    *zap.SugaredLogger
 }
 
 func init() {
@@ -76,22 +74,15 @@ func NewClient(endpoint, publicKey, privateKey string, timeoutMs int, log *zap.S
 	})
 
 	return &Client{
-		client:   client,
-		cfg:      &cfg,
-		cred:     &cred,
-		endpoint: endpoint,
-		timeout:  time.Duration(timeoutMs) * time.Millisecond,
-		log:      log,
+		client: client,
+		cfg:    &cfg,
+		cred:   &cred,
+		log:    log,
 	}, nil
 }
 
 // QueryInstant 查询瞬时值（单批，poller 层已做分批）
 func (c *Client) QueryInstant(ctx context.Context, productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
-	return c.queryInstantBatch(productKey, projectId, region, metricInfos)
-}
-
-// queryInstantBatch 单批请求
-func (c *Client) queryInstantBatch(productKey, projectId, region string, metricInfos []MetricReqInfo) (*QueryInstantResponse, error) {
 	req := &QueryInstantRequest{
 		ProductKey:  productKey,
 		MetricInfos: metricInfos,
@@ -99,7 +90,7 @@ func (c *Client) queryInstantBatch(productKey, projectId, region string, metricI
 		Region:      region,
 	}
 	req.SetAction("QueryLatestMetricData")
-	// 使用 JSON 编码，保证 TagList 等嵌套结构正确序列化
+	// 使用 JSON 编码
 	req.SetEncoder(request.NewJSONEncoder(c.cfg, c.cred))
 
 	// 用 SDK 的 InvokeAction 通用调用（自动签名）
@@ -294,7 +285,7 @@ func (c *Client) DescribeRelatedResources(ctx context.Context, req *DescribeRela
 	return respBody, nil
 }
 
-// maxRelatedPages 分页上限，防御 Total 异常导致的死循环
+// maxRelatedPages 分页上限
 const maxRelatedPages = 10000
 
 // ListRelatedResources 分页拉取关联资源，按源资源 ID 跨页合并，
@@ -370,7 +361,7 @@ func (c *Client) ListRelatedResources(ctx context.Context, projectId, region str
 		}
 	}
 
-	// 排序保证结果确定（后续据此构建反向索引）
+	// 排序，使结果确定
 	for src := range merged {
 		sort.Strings(merged[src])
 	}

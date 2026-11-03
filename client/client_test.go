@@ -28,11 +28,11 @@ func TestNewClient(t *testing.T) {
 	if client == nil {
 		t.Fatal("expected non-nil client")
 	}
-	if client.endpoint != "https://api.ucloud.cn" {
-		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", client.endpoint)
+	if client.cfg.BaseUrl != "https://api.ucloud.cn" {
+		t.Errorf("expected endpoint https://api.ucloud.cn, got %s", client.cfg.BaseUrl)
 	}
-	if client.timeout != 5000*time.Millisecond {
-		t.Errorf("expected timeout 5000ms, got %v", client.timeout)
+	if client.cfg.Timeout != 5000*time.Millisecond {
+		t.Errorf("expected timeout 5000ms, got %v", client.cfg.Timeout)
 	}
 }
 

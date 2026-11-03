@@ -1,18 +1,12 @@
-package poller
+package cache
 
 import (
 	"context"
 	"errors"
 	"testing"
 
-	"go.uber.org/zap"
-
 	"cloudwatch-exporter/client"
 )
-
-func newTestMetricCache(mock *mockClient) *metricCache {
-	return newMetricCache(mock, zap.NewNop().Sugar())
-}
 
 // 同一产品只拉一次：普通采集和关联采集复用同一份指标定义
 func TestMetricCache_FetchesOnce(t *testing.T) {
@@ -27,13 +21,13 @@ func TestMetricCache_FetchesOnce(t *testing.T) {
 			return []client.MetricDef{{Metric: "ulb_hp", FrequencyMs: 10000}}, nil
 		},
 	}
-	c := newTestMetricCache(mock)
+	c := newTestCache(mock, nil)
 
-	first, err := c.get(context.Background(), "ulb")
+	first, err := c.MetricDefs(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	second, err := c.get(context.Background(), "ulb")
+	second, err := c.MetricDefs(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -60,7 +54,7 @@ func TestMetricCache_MergesHighPrecision(t *testing.T) {
 		},
 	}
 
-	defs, err := newTestMetricCache(mock).get(context.Background(), "ulb")
+	defs, err := newTestCache(mock, nil).MetricDefs(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -92,10 +86,10 @@ func TestMetricCache_HighPrecisionFailureUsesRegular(t *testing.T) {
 			return nil, errors.New("boom")
 		},
 	}
-	c := newTestMetricCache(mock)
+	c := newTestCache(mock, nil)
 
 	for i := 0; i < 2; i++ {
-		defs, err := c.get(context.Background(), "ulb")
+		defs, err := c.MetricDefs(context.Background(), "ulb")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -108,7 +102,7 @@ func TestMetricCache_HighPrecisionFailureUsesRegular(t *testing.T) {
 	}
 }
 
-// 普通指标拉取失败不能写缓存，否则一次抖动会让该产品永久降级
+// 普通指标拉取失败时不写缓存
 func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
@@ -120,12 +114,12 @@ func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 			return []client.MetricDef{{Metric: "a", FrequencyMs: 60000}}, nil
 		},
 	}
-	c := newTestMetricCache(mock)
+	c := newTestCache(mock, nil)
 
-	if _, err := c.get(context.Background(), "ulb"); err == nil {
+	if _, err := c.MetricDefs(context.Background(), "ulb"); err == nil {
 		t.Fatal("expected an error on the first call")
 	}
-	defs, err := c.get(context.Background(), "ulb")
+	defs, err := c.MetricDefs(context.Background(), "ulb")
 	if err != nil {
 		t.Fatalf("expected the retry to succeed, got %v", err)
 	}
@@ -134,7 +128,7 @@ func TestMetricCache_RegularFailureNotCached(t *testing.T) {
 	}
 }
 
-// 空指标列表也要缓存，避免每次都去问一遍
+// 空指标列表也写缓存
 func TestMetricCache_CachesEmptyResult(t *testing.T) {
 	calls := 0
 	mock := &mockClient{
@@ -143,10 +137,10 @@ func TestMetricCache_CachesEmptyResult(t *testing.T) {
 			return nil, nil
 		},
 	}
-	c := newTestMetricCache(mock)
+	c := newTestCache(mock, nil)
 
 	for i := 0; i < 3; i++ {
-		if _, err := c.get(context.Background(), "ulb"); err != nil {
+		if _, err := c.MetricDefs(context.Background(), "ulb"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
