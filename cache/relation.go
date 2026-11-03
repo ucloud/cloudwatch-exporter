@@ -184,19 +184,22 @@ func sourceScope(sources []config.ScrapeItem, resources *resourceCache) ([]strin
 	return slices.Sorted(maps.Keys(idSet)), true
 }
 
-// resourceIdsFor 取源资源 ID 列表：all_resource_id 时用资源清单缓存
-// （还没同步出来时退回显式 resource_ids），否则用配置里显式写的 resource_ids。
+// resourceIdsFor 取源资源 ID 列表，规则与采集侧一致：all_resource_id 时优先用资源清单缓存
+// （清单为空或还没同步时退回显式 resource_ids），否则用配置里显式写的 resource_ids。
 // 第二个返回值表示范围是否已就绪；返回空列表是合法结果。
 func resourceIdsFor(source config.ScrapeItem, resources *resourceCache) ([]string, bool) {
-	if source.AllResourceId {
-		if ids, ok := resources.ids(config.ScrapeKey(source.ProductKey, source.ProjectId, source.Region)); ok {
-			return ids, true
-		}
+	if !source.AllResourceId {
+		return source.ResourceIds, true
+	}
+
+	ids, ok := resources.ids(config.ScrapeKey(source.ProductKey, source.ProjectId, source.Region))
+	if ok && len(ids) > 0 {
+		return ids, true
 	}
 	if len(source.ResourceIds) > 0 {
 		return source.ResourceIds, true
 	}
-	return nil, false
+	return ids, ok
 }
 
 // replace 整体替换某个关联目标的关联数据

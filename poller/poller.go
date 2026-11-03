@@ -2,6 +2,7 @@ package poller
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -12,12 +13,6 @@ import (
 	"cloudwatch-exporter/client"
 	"cloudwatch-exporter/config"
 )
-
-// frequencyGroup 按上报频率分组的指标集合
-type frequencyGroup struct {
-	intervalSec int      // 轮询间隔（秒），由 FrequencyMs 转换而来
-	metrics     []string // 该组内的指标名称
-}
 
 // workItem 工作项（一批待查询的指标）
 type workItem struct {
@@ -46,17 +41,22 @@ type Poller struct {
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+
+	// warnedNoResources 已经提示过「缓存里没有资源」的目标键，避免每个轮询周期刷屏
+	warnMu            sync.Mutex
+	warnedNoResources map[string]bool
 }
 
 // NewPoller 创建采集器
 func NewPoller(cli Client, meta Metadata, store *Store, cfg *config.Config, log *zap.SugaredLogger) *Poller {
 	return &Poller{
-		client: cli,
-		meta:   meta,
-		store:  store,
-		cfg:    cfg,
-		log:    log,
-		labels: newLabeler(meta, cfg, log),
+		client:            cli,
+		meta:              meta,
+		store:             store,
+		cfg:               cfg,
+		log:               log,
+		labels:            newLabeler(meta, cfg, log),
+		warnedNoResources: make(map[string]bool),
 	}
 }
 
@@ -109,9 +109,17 @@ func (p *Poller) Stop() {
 	p.wg.Wait()
 }
 
-// startTargetLoops 解析指标频率并为每个频率组启动一个轮询循环
+// startTargetLoops 取指标频率分组并为每个频率组启动一个轮询循环
 func (p *Poller) startTargetLoops(ctx context.Context, target cache.Target, workChan chan<- workItem) {
-	groups := p.resolveFrequencyGroups(ctx, target.Item)
+	groups, err := p.meta.MetricGroups(ctx, target.Item)
+	if err != nil {
+		p.log.Errorf(" fetch metrics for %s failed: %v", target.Item.ProductKey, err)
+	}
+	if len(groups) == 0 {
+		p.log.Warnf(" no metrics resolved for %s", target.Item.ProductKey)
+		return
+	}
+
 	for _, group := range groups {
 		p.wg.Add(1)
 		go func() {
@@ -121,94 +129,50 @@ func (p *Poller) startTargetLoops(ctx context.Context, target cache.Target, work
 	}
 }
 
-// resolveFrequencyGroups 获取指标上报频率并分组
-func (p *Poller) resolveFrequencyGroups(ctx context.Context, item config.ScrapeItem) []frequencyGroup {
-	metricDefs, err := p.meta.MetricDefs(ctx, item.ProductKey)
+// checkMetricsChanged 实时检查该上报频率的指标是否有变化（按该产品最新指标定义）；
+// 有新增/删除时返回最新指标列表，没变化时原样返回
+func (p *Poller) checkMetricsChanged(ctx context.Context, item config.ScrapeItem, freqMs int32, current []string) []string {
+	groups, err := p.meta.MetricGroups(ctx, item)
 	if err != nil {
-		p.log.Errorf(" fetch metrics for %s failed: %v", item.ProductKey, err)
-		groups := p.fallbackFrequencyGroups(item)
-		if len(groups) == 0 {
-			p.log.Errorf(" %s not polled: no explicit metrics configured and the metric list is unavailable", item.ProductKey)
-		}
-		return groups
+		return current
 	}
 
-	// 非 all_metrics 模式只保留用户指定的指标
-	if !item.AllMetrics {
-		want := make(map[string]struct{}, len(item.Metrics))
-		for _, m := range item.Metrics {
-			want[m] = struct{}{}
-		}
-		filtered := make([]client.MetricDef, 0, len(item.Metrics))
-		for _, def := range metricDefs {
-			if _, ok := want[def.Metric]; ok {
-				filtered = append(filtered, def)
-			}
-		}
-		metricDefs = filtered
+	latest := metricsForFrequency(groups, freqMs)
+	if slices.Equal(latest, current) {
+		return current
 	}
-
-	if len(metricDefs) == 0 {
-		p.log.Warnf(" no metrics resolved for %s", item.ProductKey)
-		return nil
-	}
-
-	// 按 FrequencyMs 分组
-	groupMap := make(map[int32][]string)
-	for _, def := range metricDefs {
-		groupMap[def.FrequencyMs] = append(groupMap[def.FrequencyMs], def.Metric)
-	}
-
-	groups := make([]frequencyGroup, 0, len(groupMap))
-	for freqMs, metrics := range groupMap {
-		groups = append(groups, frequencyGroup{
-			intervalSec: frequencyMsToInterval(freqMs),
-			metrics:     metrics,
-		})
-	}
-
-	return groups
+	p.log.Infof(" %s: 上报频率 %dms 的指标有变化，按最新指标定义采集: %v", item.ProductKey, freqMs, latest)
+	return latest
 }
 
-// fallbackFrequencyGroups API 调用失败时的降级方案：使用配置中的 metrics，默认 60s 间隔
-func (p *Poller) fallbackFrequencyGroups(item config.ScrapeItem) []frequencyGroup {
-	if len(item.Metrics) == 0 {
-		return nil
+// metricsForFrequency 取某个上报频率下的指标
+func metricsForFrequency(groups []cache.MetricGroup, freqMs int32) []string {
+	for _, group := range groups {
+		if group.FrequencyMs == freqMs {
+			return group.Metrics
+		}
 	}
-	return []frequencyGroup{
-		{intervalSec: 60, metrics: item.Metrics},
-	}
-}
-
-// frequencyMsToInterval 将上报频率（毫秒）转为轮询间隔（秒），最小 1s，默认 60s
-func frequencyMsToInterval(freqMs int32) int {
-	if freqMs <= 0 {
-		return 60
-	}
-	sec := int(freqMs) / 1000
-	if sec < 1 {
-		sec = 1
-	}
-	return sec
+	return nil
 }
 
 // pollLoop 单个频率组的轮询循环
-func (p *Poller) pollLoop(ctx context.Context, target cache.Target, group frequencyGroup, workChan chan<- workItem) {
-	ticker := time.NewTicker(time.Duration(group.intervalSec) * time.Second)
+func (p *Poller) pollLoop(ctx context.Context, target cache.Target, group cache.MetricGroup, workChan chan<- workItem) {
+	ticker := time.NewTicker(time.Duration(group.IntervalSec) * time.Second)
 	defer ticker.Stop()
 
-	// 本组只查组内指标
-	groupTarget := target
-	groupTarget.Item.Metrics = group.metrics
-	groupTarget.Item.AllMetrics = false
-
-	// 启动后立即执行第一次
-	p.pollOnce(ctx, groupTarget, group.intervalSec, workChan)
-
+	metrics := group.Metrics
 	for {
+		// 检查该频率的指标是否发生变化，按该产品最新指标定义来
+		metrics = p.checkMetricsChanged(ctx, target.Item, group.FrequencyMs, metrics)
+		if len(metrics) > 0 {
+			groupTarget := target
+			groupTarget.Item.Metrics = metrics
+			groupTarget.Item.AllMetrics = false
+			p.pollOnce(ctx, groupTarget, group.IntervalSec, workChan)
+		}
+
 		select {
 		case <-ticker.C:
-			p.pollOnce(ctx, groupTarget, group.intervalSec, workChan)
 		case <-ctx.Done():
 			return
 		}
@@ -251,10 +215,7 @@ func (p *Poller) pollOnce(ctx context.Context, target cache.Target, intervalSec 
 	p.log.Debugf(" dispatched %s: %d series in %d batches (interval=%ds)", item.ProductKey, len(metricInfos), batchCount, intervalSec)
 }
 
-// resolveItem 解析本次轮询要查的资源 ID 列表：资源范围不在配置里写死时
-// （all_resource_id 的普通项、关联资源派生项）按目标键从元数据缓存取
-// （普通键走资源清单，关联键走关联关系缓存），取不到时保留配置里显式写的 resource_ids。
-// 第二个返回值为 false 表示没有可查的资源，本轮跳过。
+// resolveItem 解析本次轮询要查的资源 ID
 func (p *Poller) resolveItem(target cache.Target) (config.ScrapeItem, bool) {
 	item := target.Item
 
@@ -272,11 +233,32 @@ func (p *Poller) resolveItem(target cache.Target) (config.ScrapeItem, bool) {
 			// 已同步但为空（产品下没有资源，或关联关系为空）
 			p.log.Debugf(" no resources for %s, skipping poll", item.ProductKey)
 		} else {
-			p.log.Warnf(" no cached resources for %s, skipping poll", item.ProductKey)
+			p.warnNoResources(target.Key, item.ProductKey)
 		}
 		return item, false
 	}
+	p.clearNoResourcesWarn(target.Key)
 	return item, true
+}
+
+// warnNoResources 缓存里还没有该目标的资源时提示一次，资源可用后再允许提示
+func (p *Poller) warnNoResources(key, productKey string) {
+	p.warnMu.Lock()
+	defer p.warnMu.Unlock()
+
+	if p.warnedNoResources[key] {
+		return
+	}
+	p.warnedNoResources[key] = true
+	p.log.Warnf(" no cached resources for %s, skipping poll", productKey)
+}
+
+// clearNoResourcesWarn 资源可用后重置提示状态
+func (p *Poller) clearNoResourcesWarn(key string) {
+	p.warnMu.Lock()
+	defer p.warnMu.Unlock()
+
+	delete(p.warnedNoResources, key)
 }
 
 // worker 消费者：从队列中获取工作项并调用 QueryInstant
@@ -372,7 +354,10 @@ func (p *Poller) convertToSamples(target cache.Target, intervalSec int, resp *cl
 		}
 	}
 
-	p.labels.recordLabelNames(target.Key, seen)
+	if len(samples) > 0 {
+		// 空响应不登记，否则别名诊断会拿「没有数据点」的首轮去判定未匹配
+		p.labels.recordLabelNames(target.Key, seen)
+	}
 	return samples
 }
 

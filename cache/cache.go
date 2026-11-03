@@ -11,6 +11,9 @@ import (
 	"cloudwatch-exporter/config"
 )
 
+// defaultSyncIntervalSec 同步间隔兜底（配置未走 config.Load 时用）
+const defaultSyncIntervalSec = 600
+
 // Target 采集目标：普通 [[scrape]] 项，或 related_resources 派生出的关联采集项
 type Target struct {
 	// Key 元数据解析键：普通项 = 产品/项目/地域；关联项 = 源键/关联产品
@@ -46,19 +49,24 @@ func New(cli Client, cfg *config.Config, log *zap.SugaredLogger) *Cache {
 	return c
 }
 
-// Init 首次同步
-func (c *Cache) Init(ctx context.Context) {
-	c.syncAll(ctx)
+// Init 首次同步；指标定义拉不到时返回错误，让启动失败而不是带着缺指标的配置跑
+func (c *Cache) Init(ctx context.Context) error {
+	return c.syncAll(ctx)
 }
 
 // Start 启动定期同步
 func (c *Cache) Start(ctx context.Context) {
 	ctx, c.cancel = context.WithCancel(ctx)
 
+	syncIntervalSec := c.cfg.Poller.SyncResourcesIntervalSec
+	if syncIntervalSec <= 0 {
+		syncIntervalSec = defaultSyncIntervalSec
+	}
+
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		ticker := time.NewTicker(time.Duration(c.cfg.Poller.SyncResourcesIntervalSec) * time.Second)
+		ticker := time.NewTicker(time.Duration(syncIntervalSec) * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
@@ -79,17 +87,32 @@ func (c *Cache) Stop() {
 	c.wg.Wait()
 }
 
-// syncAll 按依赖顺序同步：资源清单 -> 产品类型 -> 关联关系
-func (c *Cache) syncAll(ctx context.Context) {
+// syncAll 按依赖顺序同步：资源清单 -> 指标定义 -> 产品类型 -> 关联关系。
+// 返回指标定义的拉取错误（首次同步据此决定是否启动失败）
+func (c *Cache) syncAll(ctx context.Context) error {
 	c.resources.sync(ctx, c.cfg.Scrape)
 
 	// 关联目标由配置派生；没配 related_resources 时整段空转
 	targets := buildTargets(c.cfg.Scrape)
+	metricsErr := c.metrics.sync(ctx, metricProductKeys(c.cfg.Scrape, targets))
 	if len(targets) == 0 {
-		return
+		return metricsErr
 	}
 	c.products.sync(ctx)
 	c.relations.sync(ctx, targets, c.products, c.resources)
+	return metricsErr
+}
+
+// metricProductKeys 需要指标定义的产品：普通采集项 + 关联资源派生项
+func metricProductKeys(items []config.ScrapeItem, targets []relatedTarget) []string {
+	keys := make([]string, 0, len(items)+len(targets))
+	for _, item := range items {
+		keys = append(keys, item.ProductKey)
+	}
+	for _, target := range targets {
+		keys = append(keys, target.Item.ProductKey)
+	}
+	return keys
 }
 
 // Targets 全部采集目标：普通采集项 + 关联资源派生项
@@ -111,6 +134,11 @@ func (c *Cache) Targets() []Target {
 // MetricDefs 取产品的指标定义（普通 + 高精度合并），首次调用时拉取
 func (c *Cache) MetricDefs(ctx context.Context, productKey string) ([]client.MetricDef, error) {
 	return c.metrics.getOrFetch(ctx, productKey)
+}
+
+// MetricGroups 取某个采集项要采集的指标，按上报频率分组（按该产品最新指标定义）
+func (c *Cache) MetricGroups(ctx context.Context, item config.ScrapeItem) ([]MetricGroup, error) {
+	return c.metrics.groups(ctx, item)
 }
 
 // ResourceIds 取某个采集目标要采集的资源 ID 列表：

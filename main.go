@@ -58,9 +58,11 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 元数据缓存：按依赖顺序首次同步，随后定期同步
+	// 元数据缓存：按依赖顺序首次同步，随后定期同步；首次拿不到指标定义直接启动失败
 	meta := cache.New(cli, cfg, cloudlog.Log())
-	meta.Init(ctx)
+	if err := meta.Init(ctx); err != nil {
+		cloudlog.Log().Fatalf("init metadata cache: %v", err)
+	}
 	meta.Start(ctx)
 	defer meta.Stop()
 

@@ -3,6 +3,7 @@ package poller
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 
 	"go.uber.org/zap"
@@ -14,6 +15,7 @@ import (
 
 // testMetadata 采集测试用的元数据桩，内容可直接写入
 type testMetadata struct {
+	mu              sync.Mutex
 	metricDefs      map[string][]client.MetricDef
 	ids             map[string][]string // 目标键 -> 资源 ID（普通键=产品/项目/地域，关联键=源键/关联产品）
 	resourceNames   map[string]string
@@ -52,12 +54,66 @@ func (m *testMetadata) setSourceResource(key, relatedResourceId, sourceResourceI
 	m.sourceByRelated[key+"/"+relatedResourceId] = sourceResourceId
 }
 
-func (m *testMetadata) MetricDefs(ctx context.Context, productKey string) ([]client.MetricDef, error) {
-	defs, ok := m.metricDefs[productKey]
+// MetricGroups 按上报频率组装指标分组（与 cache 侧同一份逻辑）
+func (m *testMetadata) MetricGroups(ctx context.Context, item config.ScrapeItem) ([]cache.MetricGroup, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	defs, ok := m.metricDefs[item.ProductKey]
 	if !ok {
-		return nil, fmt.Errorf("no metric defs for %s", productKey)
+		// 与 cache 侧一致：指标定义拿不到时退回配置里的 metrics，按 60s 采
+		if len(item.Metrics) == 0 {
+			return nil, fmt.Errorf("no metric defs for %s", item.ProductKey)
+		}
+		return []cache.MetricGroup{{IntervalSec: 60, Metrics: item.Metrics}}, fmt.Errorf("no metric defs for %s", item.ProductKey)
 	}
-	return defs, nil
+
+	var want map[string]struct{}
+	if !item.AllMetrics {
+		want = make(map[string]struct{}, len(item.Metrics))
+		for _, metric := range item.Metrics {
+			want[metric] = struct{}{}
+		}
+	}
+
+	groupMap := make(map[int32][]string)
+	for _, def := range defs {
+		if want != nil {
+			if _, ok := want[def.Metric]; !ok {
+				continue
+			}
+		}
+		groupMap[def.FrequencyMs] = append(groupMap[def.FrequencyMs], def.Metric)
+	}
+
+	groups := make([]cache.MetricGroup, 0, len(groupMap))
+	for freqMs, metrics := range groupMap {
+		groups = append(groups, cache.MetricGroup{
+			FrequencyMs: freqMs,
+			IntervalSec: intervalSecForTest(freqMs),
+			Metrics:     metrics,
+		})
+	}
+	return groups, nil
+}
+
+// intervalSecForTest 与 cache 侧的换算一致（最小 1s，默认 60s）
+func intervalSecForTest(freqMs int32) int {
+	if freqMs <= 0 {
+		return 60
+	}
+	if sec := int(freqMs) / 1000; sec >= 1 {
+		return sec
+	}
+	return 1
+}
+
+// setMetricDefs 运行中更新指标定义（测试用）
+func (m *testMetadata) setMetricDefs(productKey string, defs []client.MetricDef) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.metricDefs[productKey] = defs
 }
 
 func (m *testMetadata) ResourceIds(key string) ([]string, bool) {

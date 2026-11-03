@@ -235,6 +235,10 @@ func (c *Config) Validate() error {
 		}
 	}
 
+	if err := validateMergedAliases(c.Scrape); err != nil {
+		return err
+	}
+
 	if err := validateNoDuplicateScrape(c.Scrape); err != nil {
 		return err
 	}
@@ -246,14 +250,68 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-// validateResourceIds 校验 resource_ids 没有重复项
+// validateResourceIds 校验 resource_ids 没有空项和重复项
 func validateResourceIds(idx int, ids []string) error {
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
+		if id == "" {
+			return fmt.Errorf("scrape[%d].resource_ids: resource id must not be empty", idx)
+		}
 		if _, ok := seen[id]; ok {
 			return fmt.Errorf("scrape[%d].resource_ids: duplicate resource id %q", idx, id)
 		}
 		seen[id] = struct{}{}
+	}
+	return nil
+}
+
+// validateMergedAliases 校验同一关联目标（源键 + 关联产品）由多条 [[scrape]] 合并而来时，
+// 后续条目的 label_aliases 与生效的那份表没有冲突
+func validateMergedAliases(items []ScrapeItem) error {
+	type targetKey struct {
+		sourceKey      string
+		relatedProduct string
+	}
+	type merged struct {
+		idx     int
+		aliases map[string]string
+	}
+
+	seen := make(map[targetKey]merged)
+	for i, item := range items {
+		sourceKey := ScrapeKey(item.ProductKey, item.ProjectId, item.Region)
+		for _, relatedProduct := range item.RelatedResources {
+			key := targetKey{sourceKey: sourceKey, relatedProduct: relatedProduct}
+			first, ok := seen[key]
+			if !ok {
+				seen[key] = merged{idx: i, aliases: item.LabelAliases}
+				continue
+			}
+			if err := checkMergedAliases(i, item, relatedProduct, first.idx, first.aliases); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkMergedAliases 校验第 idx 条配置的别名与 firstIdx 条（生效的那份）不冲突：
+// 同一源名映射到不同目标名时报错；生效表里没有的源名不算冲突（该别名仍作用于
+// 该条目自己的采集，以及它独有的关联目标）
+func checkMergedAliases(idx int, item ScrapeItem, relatedProduct string, firstIdx int, effective map[string]string) error {
+	sources := make([]string, 0, len(item.LabelAliases))
+	for source := range item.LabelAliases {
+		sources = append(sources, source)
+	}
+	sort.Strings(sources)
+
+	for _, source := range sources {
+		got, ok := effective[source]
+		if !ok || got == item.LabelAliases[source] {
+			continue
+		}
+		return fmt.Errorf("scrape[%d].label_aliases[%s]: %q conflicts with scrape[%d] (%q); the merged related target (%s + %s) uses scrape[%d]'s alias table",
+			idx, source, item.LabelAliases[source], firstIdx, got, item.ProductKey, relatedProduct, firstIdx)
 	}
 	return nil
 }

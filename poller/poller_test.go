@@ -513,15 +513,15 @@ func TestPoller_AllMetrics(t *testing.T) {
 	}
 
 	// 走真实的 all_metrics 解析路径，再按分组采集
-	groups := p.resolveFrequencyGroups(context.Background(), scrapeItem)
+	groups, _ := p.meta.MetricGroups(context.Background(), scrapeItem)
 	if len(groups) != 1 {
 		t.Fatalf("expected 1 frequency group, got %d", len(groups))
 	}
 	for _, g := range groups {
 		groupItem := scrapeItem
-		groupItem.Metrics = g.metrics
+		groupItem.Metrics = g.Metrics
 		groupItem.AllMetrics = false
-		testPollOnce(t, p, groupItem, g.intervalSec)
+		testPollOnce(t, p, groupItem, g.IntervalSec)
 	}
 
 	// 验证获取了 3 个指标的数据
@@ -558,7 +558,7 @@ func TestResolveFrequencyGroups(t *testing.T) {
 		ProjectId:  "org-test",
 	}
 
-	groups := p.resolveFrequencyGroups(context.Background(), item)
+	groups, _ := p.meta.MetricGroups(context.Background(), item)
 
 	// 应该有两个频率组：60s（60000ms）和 300s（300000ms）
 	if len(groups) != 2 {
@@ -566,18 +566,18 @@ func TestResolveFrequencyGroups(t *testing.T) {
 	}
 
 	// 验证分组
-	groupMap := make(map[int][]string)
+	groupMap := make(map[int32][]string)
 	for _, g := range groups {
-		groupMap[g.intervalSec] = g.metrics
+		groupMap[g.FrequencyMs] = g.Metrics
 	}
 
-	if metrics, ok := groupMap[60]; !ok {
-		t.Error("expected 60s interval group")
+	if metrics, ok := groupMap[60000]; !ok {
+		t.Error("expected 60s frequency group")
 	} else if len(metrics) != 2 {
 		t.Errorf("expected 2 metrics in 60s group, got %d", len(metrics))
 	}
 
-	if metrics, ok := groupMap[300]; !ok {
+	if metrics, ok := groupMap[300000]; !ok {
 		t.Error("expected 300s interval group")
 	} else if len(metrics) != 1 {
 		t.Errorf("expected 1 metric in 300s group, got %d", len(metrics))
@@ -599,52 +599,28 @@ func TestResolveFrequencyGroups_ExplicitMetrics(t *testing.T) {
 		ProjectId:  "org-test",
 	}
 
-	groups := p.resolveFrequencyGroups(context.Background(), item)
+	groups, _ := p.meta.MetricGroups(context.Background(), item)
 
 	// 应该只有两个频率组（mem_usage 被过滤掉了）
 	if len(groups) != 2 {
 		t.Fatalf("expected 2 frequency groups, got %d", len(groups))
 	}
 
-	groupMap := make(map[int][]string)
+	groupMap := make(map[int32][]string)
 	for _, g := range groups {
-		groupMap[g.intervalSec] = g.metrics
+		groupMap[g.FrequencyMs] = g.Metrics
 	}
 
-	if metrics, ok := groupMap[60]; !ok {
-		t.Error("expected 60s interval group for cpu_usage")
+	if metrics, ok := groupMap[60000]; !ok {
+		t.Error("expected 60s frequency group for cpu_usage")
 	} else if len(metrics) != 1 || metrics[0] != "cpu_usage" {
 		t.Errorf("unexpected metrics in 60s group: %v", metrics)
 	}
 
-	if metrics, ok := groupMap[10]; !ok {
+	if metrics, ok := groupMap[10000]; !ok {
 		t.Error("expected 10s interval group for disk_usage")
 	} else if len(metrics) != 1 || metrics[0] != "disk_usage" {
 		t.Errorf("unexpected metrics in 10s group: %v", metrics)
-	}
-}
-
-func TestFrequencyMsToInterval(t *testing.T) {
-	tests := []struct {
-		name     string
-		freqMs   int32
-		expected int
-	}{
-		{"60s", 60000, 60},
-		{"10s", 10000, 10},
-		{"300s", 300000, 300},
-		{"zero defaults to 60", 0, 60},
-		{"negative defaults to 60", -1, 60},
-		{"sub-second rounds to 1s", 500, 1},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := frequencyMsToInterval(tt.freqMs)
-			if got != tt.expected {
-				t.Errorf("frequencyMsToInterval(%d) = %d, want %d", tt.freqMs, got, tt.expected)
-			}
-		})
 	}
 }
 
@@ -664,17 +640,17 @@ func TestResolveFrequencyGroups_Fallback(t *testing.T) {
 		ProjectId:  "org-test",
 	}
 
-	groups := p.resolveFrequencyGroups(context.Background(), item)
+	groups, _ := p.meta.MetricGroups(context.Background(), item)
 
-	// API 失败时应降级到 60s 默认间隔
+	// API 失败时应降级到配置里的 metrics，按 60s 采集
 	if len(groups) != 1 {
 		t.Fatalf("expected 1 fallback group, got %d", len(groups))
 	}
-	if groups[0].intervalSec != 60 {
-		t.Errorf("expected fallback interval 60s, got %d", groups[0].intervalSec)
+	if groups[0].IntervalSec != 60 {
+		t.Errorf("expected fallback interval 60s, got %d", groups[0].IntervalSec)
 	}
-	if len(groups[0].metrics) != 2 {
-		t.Errorf("expected 2 fallback metrics, got %d", len(groups[0].metrics))
+	if len(groups[0].Metrics) != 2 {
+		t.Errorf("expected 2 fallback metrics, got %d", len(groups[0].Metrics))
 	}
 }
 
@@ -1131,6 +1107,92 @@ func TestPollOnce_RelatedResourcesSyncedEmptyNoWarn(t *testing.T) {
 	}
 	if n := len(logs.All()); n != 0 {
 		t.Errorf("expected no warning for a synced-but-empty target, got %v", logs.All())
+	}
+}
+
+// 运行中新增指标：每个轮询周期按该产品最新指标定义检查一次，自动开始采集
+func TestPoller_PicksUpNewMetricAtRuntime(t *testing.T) {
+	queried := make(chan string, 64)
+	mock := &mockClient{
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			for _, info := range metricInfos {
+				select {
+				case queried <- info.Metric:
+				default:
+				}
+			}
+			return &client.QueryInstantResponse{}, nil
+		},
+	}
+	p, meta := newTestPoller(mock, &config.Config{
+		DataSource: config.DataSourceConfig{Concurrency: 1},
+		Scrape: []config.ScrapeItem{{
+			ProductKey: "eip", ResourceIds: []string{"eip-1"}, AllMetrics: true,
+			ProjectId: "org-a", Region: "cn-bj2",
+		}},
+	})
+	meta.metricDefs["eip"] = []client.MetricDef{{Metric: "eip_inbw", FrequencyMs: 1000}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.Start(ctx)
+
+	waitForMetric(t, queried, "eip_inbw")
+
+	// 运行中新增一个指标：下一轮 check 到变化后自动采集
+	meta.setMetricDefs("eip", []client.MetricDef{
+		{Metric: "eip_inbw", FrequencyMs: 1000},
+		{Metric: "eip_outbw", FrequencyMs: 1000},
+	})
+	waitForMetric(t, queried, "eip_outbw")
+}
+
+// waitForMetric 等待某个指标被查询到
+func waitForMetric(t *testing.T, queried <-chan string, metric string) {
+	t.Helper()
+
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case got := <-queried:
+			if got == metric {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("expected a query for %s", metric)
+		}
+	}
+}
+
+// 缓存里还没有资源时只提示一次，不每个轮询周期刷屏
+func TestPollOnce_WarnsOnceWhenResourcesNotSynced(t *testing.T) {
+	core, logs := observer.New(zap.WarnLevel)
+	item := config.ScrapeItem{
+		ProductKey: "uhost", AllResourceId: true, Metrics: []string{"cpu"},
+		ProjectId: "org-a", Region: "cn-bj2",
+	}
+	p, _ := newTestPollerWithLog(&mockClient{}, &config.Config{Scrape: []config.ScrapeItem{item}}, zap.New(core).Sugar())
+
+	workChan := make(chan workItem, 10)
+	for i := 0; i < 3; i++ {
+		p.pollOnce(context.Background(), normalTarget(item), 60, workChan)
+	}
+	close(workChan)
+
+	if n := logs.FilterMessageSnippet("no cached resources").Len(); n != 1 {
+		t.Errorf("expected exactly 1 warning, got %d: %v", n, logs.All())
+	}
+}
+
+// 空响应不登记 label 名，否则别名诊断会拿没有数据点的首轮误报「未匹配」
+func TestConvertToSamples_EmptyResponseSkipsLabelReport(t *testing.T) {
+	p, _ := newTestPoller(&mockClient{}, nil)
+	target := normalTarget(config.ScrapeItem{ProductKey: "uhost", ProjectId: "org-a", Region: "cn-bj2"})
+
+	p.convertToSamples(target, 60, &client.QueryInstantResponse{})
+
+	if _, ok := p.labels.reports[target.Key]; ok {
+		t.Error("expected no alias report for an empty response")
 	}
 }
 
@@ -1632,18 +1694,10 @@ func TestResolveFrequencyGroups_NoMetrics(t *testing.T) {
 			p, meta := newTestPoller(nil, nil)
 			meta.metricDefs["cvm"] = tt.defs
 
-			if groups := p.resolveFrequencyGroups(context.Background(), tt.item); len(groups) != 0 {
+			if groups, _ := p.meta.MetricGroups(context.Background(), tt.item); len(groups) != 0 {
 				t.Errorf("expected no groups, got %v", groups)
 			}
 		})
-	}
-}
-
-// 指标接口失败且没配 metrics 时没有可采集的指标
-func TestFallbackFrequencyGroups_NoMetrics(t *testing.T) {
-	p, _ := newTestPoller(nil, nil)
-	if groups := p.fallbackFrequencyGroups(config.ScrapeItem{ProductKey: "cvm"}); len(groups) != 0 {
-		t.Errorf("expected no groups, got %v", groups)
 	}
 }
 
@@ -1651,7 +1705,7 @@ func TestFallbackFrequencyGroups_NoMetrics(t *testing.T) {
 func TestResolveFrequencyGroups_MetricDefsErrorWithoutMetrics(t *testing.T) {
 	p, _ := newTestPoller(nil, nil)
 	item := config.ScrapeItem{ProductKey: "unknown", AllMetrics: true}
-	if groups := p.resolveFrequencyGroups(context.Background(), item); len(groups) != 0 {
+	if groups, _ := p.meta.MetricGroups(context.Background(), item); len(groups) != 0 {
 		t.Errorf("expected no groups, got %v", groups)
 	}
 }

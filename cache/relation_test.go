@@ -400,15 +400,10 @@ func TestSyncRelatedResources_NoProductType(t *testing.T) {
 // 它自己也没有指标，只能靠内置兜底拿到 11。
 func TestSyncRelatedResources_UsesBuiltinTypeForOfflineProduct(t *testing.T) {
 	var gotSourceType, gotRelatedType int64
-	metricsCalled := false
 	mock := &mockClient{
 		// 产品列表里没有 ulb（下线状态）
 		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"eip": 10}, nil
-		},
-		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
-			metricsCalled = true
-			return []client.MetricDef{}, nil // 指标接口不应参与类型解析
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 			gotSourceType, gotRelatedType = resourceType, relatedResourceType
@@ -432,10 +427,6 @@ func TestSyncRelatedResources_UsesBuiltinTypeForOfflineProduct(t *testing.T) {
 	}
 	if got, ok := c.ResourceIds("ulb/org-a/cn-bj2/eip"); !ok || len(got) != 1 || got[0] != "eip-1" {
 		t.Fatalf("expected [eip-1], got %v", got)
-	}
-	// 类型解析已经收敛成「产品列表 > 配置 > 内置」，不再从指标反推
-	if metricsCalled {
-		t.Error("expected GetProductMetrics NOT to be called for type resolution")
 	}
 }
 
@@ -486,17 +477,12 @@ func TestSyncRelatedResources_MetriclessSourceUsesProductList(t *testing.T) {
 // 关联资源相关逻辑必须完全空转，不产生任何额外 API 调用。
 func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 	relatedCalled := false
-	productMetricsCalled := false
 	mock := &mockClient{
 		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]client.ResourceItem, error) {
 			return resourceItems("uhost-1"), nil
 		},
 		listRelatedResourcesFunc: func(ctx context.Context, projectId, region string, resourceType, relatedResourceType int64, sourceResourceIds []string) (map[string][]string, error) {
 			relatedCalled = true
-			return nil, nil
-		},
-		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
-			productMetricsCalled = true
 			return nil, nil
 		},
 	}
@@ -516,9 +502,6 @@ func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 	if relatedCalled {
 		t.Error("expected no ListRelatedResources call when related_resources is not configured")
 	}
-	if productMetricsCalled {
-		t.Error("expected no GetProductMetrics call for related type resolution when unconfigured")
-	}
 	if len(c.relations.entries) != 0 {
 		t.Error("expected the relation cache to stay empty when unconfigured")
 	}
@@ -528,7 +511,7 @@ func TestRelatedResources_NoImpactWhenUnconfigured(t *testing.T) {
 // 以资源清单缓存为准，缓存没同步出来时才退回显式 resource_ids
 func TestSyncRelatedResources_AllResourceIdPreferredOverExplicitIds(t *testing.T) {
 	var gotScope []string
-	listFailed := false
+	listFailed, listEmpty := false, false
 	mock := &mockClient{
 		listMonitorProductsFunc: func(ctx context.Context) (map[string]int64, error) {
 			return map[string]int64{"ulb": 11, "eip": 10}, nil
@@ -536,6 +519,9 @@ func TestSyncRelatedResources_AllResourceIdPreferredOverExplicitIds(t *testing.T
 		listAllResourcesFunc: func(ctx context.Context, productKey, projectId, region string) ([]client.ResourceItem, error) {
 			if listFailed {
 				return nil, context.DeadlineExceeded
+			}
+			if listEmpty {
+				return nil, nil
 			}
 			return resourceItems("ulb-1", "ulb-2"), nil
 		},
@@ -568,6 +554,15 @@ func TestSyncRelatedResources_AllResourceIdPreferredOverExplicitIds(t *testing.T
 	c2.syncAll(context.Background())
 	if !slices.Equal(gotScope, []string{"ulb-9"}) {
 		t.Errorf("expected the explicit resource_ids as fallback, got %v", gotScope)
+	}
+
+	// 清单已同步但为空：同样退回显式 resource_ids（与采集侧一致）
+	listFailed, listEmpty = false, true
+	gotScope = nil
+	c3 := newTestCache(mock, &config.Config{Scrape: items})
+	c3.syncAll(context.Background())
+	if !slices.Equal(gotScope, []string{"ulb-9"}) {
+		t.Errorf("expected the explicit resource_ids when the list is empty, got %v", gotScope)
 	}
 }
 

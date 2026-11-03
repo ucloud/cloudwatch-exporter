@@ -2,6 +2,8 @@ package cache
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,7 +110,9 @@ func TestCache_StartStop(t *testing.T) {
 		}},
 	})
 
-	c.Init(context.Background())
+	if err := c.Init(context.Background()); err != nil {
+		t.Fatalf("expected Init to succeed, got %v", err)
+	}
 	select {
 	case <-called:
 	default:
@@ -134,6 +138,70 @@ func TestCache_StartStop(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Stop did not return")
+	}
+}
+
+// 首次同步拿不到指标定义：Init 报错（启动失败），而不是带着缺指标的配置跑
+func TestInit_FailsWhenMetricsUnavailable(t *testing.T) {
+	mock := &mockClient{
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			return nil, errors.New("metrics API down")
+		},
+	}
+	c := newTestCache(mock, &config.Config{Scrape: []config.ScrapeItem{{
+		ProductKey: "uhost", ResourceIds: []string{"uhost-1"}, Metrics: []string{"cpu"},
+		ProjectId: "org-a", Region: "cn-bj2",
+	}}})
+
+	err := c.Init(context.Background())
+	if err == nil {
+		t.Fatal("expected Init to fail when the metrics API is unavailable")
+	}
+	if !strings.Contains(err.Error(), "uhost") {
+		t.Errorf("error should name the product, got %v", err)
+	}
+}
+
+// 指标定义随同步周期刷新：刷新失败时保留上一份并返回错误，成功时更新
+func TestSyncAll_RefreshesMetricDefs(t *testing.T) {
+	defs := []client.MetricDef{{Metric: "cpu", FrequencyMs: 60000}}
+	fail := false
+	calls := 0
+	mock := &mockClient{
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			calls++
+			if fail {
+				return nil, errors.New("boom")
+			}
+			return defs, nil
+		},
+	}
+	c := newTestCache(mock, &config.Config{Scrape: []config.ScrapeItem{{
+		ProductKey: "uhost", ResourceIds: []string{"uhost-1"}, Metrics: []string{"cpu"},
+		ProjectId: "org-a", Region: "cn-bj2",
+	}}})
+
+	if err := c.syncAll(context.Background()); err != nil {
+		t.Fatalf("expected the first sync to succeed, got %v", err)
+	}
+	got, err := c.MetricDefs(context.Background(), "uhost")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("expected the metrics to be synced, got %v err=%v", got, err)
+	}
+	if calls != 1 {
+		t.Errorf("expected 1 fetch, got %d", calls)
+	}
+
+	// 刷新失败：返回错误、保留上一份；MetricDefs 走缓存，不再发请求
+	fail = true
+	if err := c.syncAll(context.Background()); err == nil {
+		t.Error("expected the failed refresh to be reported")
+	}
+	if got, _ := c.MetricDefs(context.Background(), "uhost"); len(got) != 1 {
+		t.Errorf("expected the previous metrics to survive a failed refresh, got %v", got)
+	}
+	if calls != 2 {
+		t.Errorf("expected MetricDefs to hit the cache, got %d calls", calls)
 	}
 }
 

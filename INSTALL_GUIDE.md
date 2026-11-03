@@ -122,7 +122,7 @@ export PRIVATE_KEY="your_private_key"
 | 字段 | 必填 | 默认 | 说明 |
 |------|------|------|------|
 | `stale_multiplier` | 否 | `3` | 过期倍数，超过 `采集间隔 × multiplier` 未更新则停止暴露 |
-| `sync_resources_interval_sec` | 否 | `600` | 资源清单与关联关系的同步周期（秒），默认 10 分钟 |
+| `sync_resources_interval_sec` | 否 | `600` | 资源清单、指标定义与关联关系的同步周期（秒），默认 10 分钟 |
 
 #### 采集配置 ([[scrape]])
 

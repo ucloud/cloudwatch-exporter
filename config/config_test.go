@@ -458,6 +458,23 @@ related_resources = ["eip", ""]
 			wantErr: `scrape[0].related_resources: product key must not be empty`,
 		},
 		{
+			name: "empty resource_id",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "cvm"
+resource_ids = ["", "uhost-1"]
+metrics = ["cpu"]
+project_id = "org-test"
+region = "cn-bj2"
+`,
+			wantErr: `scrape[0].resource_ids: resource id must not be empty`,
+		},
+		{
 			name: "duplicate resource_ids",
 			content: `
 [data_source]
@@ -473,6 +490,33 @@ project_id = "org-test"
 region = "cn-bj2"
 `,
 			wantErr: `scrape[0].resource_ids: duplicate resource id "uhost-1"`,
+		},
+		{
+			name: "merged related target with conflicting label_aliases",
+			content: `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id_2" }
+`,
+			wantErr: `scrape[1].label_aliases[source_resource_id]: "ulb_id_2" conflicts with scrape[0] ("ulb_id"); the merged related target (ulb + eip) uses scrape[0]'s alias table`,
 		},
 		{
 			name: "duplicate scrape entries",
@@ -559,6 +603,72 @@ func TestValidateNoDuplicateScrape_EmptyEqualsAbsent(t *testing.T) {
 
 	if err := validateNoDuplicateScrape(items); err == nil {
 		t.Error("expected an empty slice and an absent field to count as identical")
+	}
+}
+
+// 同一关联目标由多条配置合并时，后续条目的别名只要被生效的那份表覆盖就允许
+func TestLoad_MergedRelatedTargetAliases_ConsistentAllowed(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id", "az" = "zone" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "az" = "zone" }
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected consistent aliases to be allowed, got %v", err)
+	}
+}
+
+// 合并目标的后续条目里，生效表没有的别名不算冲突（它仍作用于该条目独有的关联目标）
+func TestLoad_MergedRelatedTargetAliases_ExtraAliasAllowed(t *testing.T) {
+	content := `
+[data_source]
+endpoint = "https://api.ucloud.cn"
+[credential]
+public_key = "pk"
+private_key = "sk"
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-1"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip"]
+label_aliases = { "source_resource_id" = "ulb_id" }
+[[scrape]]
+product_key = "ulb"
+resource_ids = ["ulb-2"]
+metrics = ["conn"]
+project_id = "org-test"
+region = "cn-bj2"
+related_resources = ["eip", "fip"]
+label_aliases = { "fip_tag" = "fip_out" }
+`
+	tmpFile := createTempConfig(t, content)
+	defer os.Remove(tmpFile)
+
+	if _, err := Load(tmpFile); err != nil {
+		t.Fatalf("expected an extra alias on the later entry to be allowed, got %v", err)
 	}
 }
 
