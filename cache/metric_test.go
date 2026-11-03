@@ -287,3 +287,31 @@ func TestMetricCache_SyncKeepsCompleteDefsOnHighPrecisionFailure(t *testing.T) {
 		t.Fatalf("expected the complete defs to survive, got %v err=%v", groups, err)
 	}
 }
+
+// 采集侧每个轮询周期拉一次频率分组，指标定义走缓存、不会重复打接口
+func TestMetricGroups_DoesNotRefetch(t *testing.T) {
+	calls := 0
+	mock := &mockClient{
+		getProductMetricsFunc: func(ctx context.Context, productKey string) ([]client.MetricDef, error) {
+			calls++
+			return []client.MetricDef{{Metric: "cpu", FrequencyMs: 60000}}, nil
+		},
+	}
+	c := newTestCache(mock, &config.Config{Scrape: []config.ScrapeItem{{
+		ProductKey: "uhost", ResourceIds: []string{"uhost-1"}, Metrics: []string{"cpu"},
+		ProjectId: "org-a", Region: "cn-bj2",
+	}}})
+
+	if err := c.Init(context.Background()); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	item := config.ScrapeItem{ProductKey: "uhost", Metrics: []string{"cpu"}}
+	for i := 0; i < 100; i++ {
+		if _, err := c.MetricGroups(context.Background(), item); err != nil {
+			t.Fatalf("MetricGroups: %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("expected the metric defs to be fetched once, got %d", calls)
+	}
+}

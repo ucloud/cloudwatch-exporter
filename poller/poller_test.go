@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1230,6 +1231,42 @@ func TestConvertToSamples_EmptyResponseSkipsLabelReport(t *testing.T) {
 
 	if _, ok := p.labels.reports[target.Key]; ok {
 		t.Error("expected no alias report for an empty response")
+	}
+}
+
+// 频率组按各自间隔采集：60s 的组在几秒内只采一次（启动后立即一次）
+func TestPoller_PollsAtGroupInterval(t *testing.T) {
+	var mu sync.Mutex
+	batches := 0
+	mock := &mockClient{
+		queryInstantFunc: func(ctx context.Context, productKey, projectId, region string, metricInfos []client.MetricReqInfo) (*client.QueryInstantResponse, error) {
+			mu.Lock()
+			batches++
+			mu.Unlock()
+			return &client.QueryInstantResponse{}, nil
+		},
+	}
+	p, meta := newTestPoller(mock, &config.Config{
+		DataSource: config.DataSourceConfig{Concurrency: 1},
+		Scrape: []config.ScrapeItem{{
+			ProductKey: "uhost", ResourceIds: []string{"uhost-1"}, Metrics: []string{"cpu"},
+			ProjectId: "org-a", Region: "cn-bj2",
+		}},
+	})
+	meta.metricDefs["uhost"] = []client.MetricDef{{Metric: "cpu", FrequencyMs: 60000}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p.Start(ctx)
+
+	time.Sleep(2500 * time.Millisecond) // 跨过两个调度周期
+	cancel()
+	p.Stop()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if batches != 1 {
+		t.Errorf("expected exactly 1 batch for a 60s group in ~2.5s, got %d", batches)
 	}
 }
 
