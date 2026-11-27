@@ -1,154 +1,91 @@
-# CloudWatch Exporter
+# CloudWatch Exporter 安装指南
 
-通过CloudWatch API拉取云产品的监控指标，暴露为Prometheus标准格式，实现云产品监控数据与Prometheus生态的对接。
+本文介绍 CloudWatch Exporter 二进制包的安装、配置和启动方式。
 
-#### 注意事项
+> 安全提示：不要将 Exporter 直接暴露到公网。
 
-⚠️  **出于安全考虑，建议不要把exporter开放到公网。**
+## 1. 环境要求
 
-## 1. 解压
+- Linux amd64
+- 可访问 CloudWatch API
+- 可访问 UCloud API 密钥管理页面获取公钥和私钥
+
+## 2. 解压
 
 ```bash
 tar -zxf cloudwatch-exporter-v1.0.3-linux-amd64.tar.gz
+cd cloudwatch-exporter
 ```
 
-解压后包含三个文件：
+压缩包包含：
 
 | 文件 | 说明 |
-|------|------|
+| --- | --- |
 | `cloudwatch-exporter` | 二进制程序 |
 | `config.toml` | 配置文件 |
 | `INSTALL_GUIDE.md` | 安装指南 |
 
-## 2. 配置
+## 3. 配置
 
-编辑 `config.toml`，填写以下必填项：
+编辑 `config.toml`：
 
 ```toml
 [server]
-listen         = ":9105"       # Exporter HTTP 监听地址
-metrics_path   = "/metrics"    # Prometheus 拉取路径
+listen       = ":9105"
+metrics_path = "/metrics"
 
 [data_source]
-endpoint       = "https://api.ucloud.cn"   # CloudWatch API 网关地址
-timeout_ms     = 30000                       # 单次请求超时（毫秒），最低 10s
-concurrency    = 20                         # 后台轮询并发数，上限 20
+endpoint    = "https://api.ucloud.cn"
+timeout_ms  = 30000
+concurrency = 20
 
 [credential]
-public_key     = "YOUR_PUBLIC_KEY"          # 公钥（可通过环境变量 PUBLIC_KEY 传入）
-private_key    = "YOUR_PRIVATE_KEY"         # 私钥（可通过环境变量 PRIVATE_KEY 传入）
+public_key  = "YOUR_PUBLIC_KEY"
+private_key = "YOUR_PRIVATE_KEY"
 
 [log]
-level         = "info"      # 日志级别: debug, info, warn, error
-file          = "stdout"    # 日志文件路径，"stdout" 则输出到标准输出
-max_size      = 10          # 单个日志文件最大大小（MB）
-max_backups   = 7           # 保留的旧日志文件最大数量
-max_age       = 7           # 保留的旧日志文件最大天数
-compress      = false       # 是否压缩旧日志文件
+level = "info"
+file  = "stdout"
 
 [poller]
-stale_multiplier = 3    # 过期倍数（超过 采集间隔(指标数据上报频率) * multiplier 未更新则停止暴露）
+stale_multiplier            = 3
+sync_resources_interval_sec = 600
 
-# 采集配置（可配置多个）
 [[scrape]]
-project_id   = "org-xxxxxx"                # 项目 ID（必填）
-region       = "cn-bj2"                    # 地域（必填）
-product_key  = "uhost"                     # 产品标识
-resource_ids  = ["uhost-xxx", "uhost-yyy"]  # 资源 ID 列表（all_resource_id=false 时必填）
-all_resource_id = false                     # 自动获取该产品下所有资源时为 true，此时 resource_ids 可不填
-metrics      = ["uhost_cpu_used"]          # 指标名称列表（all_metrics=false 时必填）
-all_metrics  = false                       # 导出所有指标时为 true，此时 metrics 可不填
-# related_resources = ["ulbvserver", "eip"]  # 关联资源产品标识列表（可选）
-# label_aliases = { "source_resource_id" = "ulb_id" }   # label 别名（可选）
+project_id      = "org-xxxxxx"
+region          = "cn-bj2"
+product_key     = "uhost"
+resource_ids    = ["uhost-xxx"]
+metrics         = ["uhost_cpu_used"]
+all_resource_id = false
+all_metrics     = false
 ```
 
-> **获取凭证**：
-> `public_key` 和 `private_key` 可从 [API 密钥管理](https://console.ucloud.cn/uapi/apikey) 获取。
->
-> `product_key` 产品标识见 [CloudWatch 指标参考](https://docs.ucloud.cn/cloudwatch/metric/intro)。
+### 资源与指标
 
-### 环境变量（可选）
+- 指定资源：`resource_ids = ["uhost-xxx"]`，同时保持 `all_resource_id = false`。
+- 自动获取产品下全部资源：设置 `all_resource_id = true`，此时 `resource_ids` 可不填。
+- 指定指标：`metrics = ["uhost_cpu_used"]`，同时保持 `all_metrics = false`。
+- 自动采集产品全部指标：设置 `all_metrics = true`，此时 `metrics` 可不填。
 
-支持通过环境变量传入凭证，优先级高于配置文件：
+### 环境变量
+
+环境变量优先于配置文件：
 
 ```bash
 export PUBLIC_KEY="your_public_key"
 export PRIVATE_KEY="your_private_key"
 ```
 
-### 配置说明
+### 关联资源
 
-#### 服务配置 ([server])
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `listen` | 是 | `:9105` | Exporter HTTP 监听地址 |
-| `metrics_path` | 是 | `/metrics` | Prometheus 拉取路径 |
-
-#### API 配置 ([data_source])
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `endpoint` | 是 | — | CloudWatch API 网关地址 |
-| `timeout_ms` | 否 | `30000` | 单次请求超时（毫秒），最低 10s |
-| `concurrency` | 否 | `20` | 后台轮询并发数，上限 20 |
-
-单批请求数固定为 10（CloudWatch API 限制单次最多 10 个 series），代码中自动分批处理。
-
-#### 凭证配置 ([credential])
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `public_key` | 否 | — | 公钥，支持环境变量 `PUBLIC_KEY` |
-| `private_key` | 否 | — | 私钥，支持环境变量 `PRIVATE_KEY` |
-
-#### 日志配置 ([log])
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `level` | 否 | `info` | 日志级别: `debug`, `info`, `warn`, `error` |
-| `file` | 否 | `stdout` | 日志文件路径，`stdout` 或留空则输出到标准输出 |
-| `max_size` | 否 | `10` | 单个日志文件最大大小（MB） |
-| `max_backups` | 否 | `7` | 保留的旧日志文件最大数量 |
-| `max_age` | 否 | `7` | 保留的旧日志文件最大天数 |
-| `compress` | 否 | `false` | 是否压缩旧日志文件 |
-
-> `max_size`、`max_backups`、`max_age`、`compress` 仅在 `file` 不为 `stdout` 时生效。
-
-#### 轮询配置 ([poller])
-
-采集间隔由 `GetProductMetrics` API 返回的指标上报频率自动决定，不同频率的指标分为独立轮询组各自采集。
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `stale_multiplier` | 否 | `3` | 过期倍数，超过 `采集间隔 × multiplier` 未更新则停止暴露 |
-| `sync_resources_interval_sec` | 否 | `600` | 资源清单、指标定义与关联关系的同步周期（秒），默认 10 分钟 |
-
-#### 采集配置 ([[scrape]])
-
-每个 `[[scrape]]` 块代表一组采集任务（至少配置一个）：
-
-| 字段 | 必填 | 默认 | 说明 |
-|------|------|------|------|
-| `project_id` | 是 | — | 项目 ID |
-| `region` | 是 | — | 地域标识 |
-| `product_key` | 是 | — | 产品标识，如 `uhost` |
-| `resource_ids` | 条件必填 | — | 资源 ID 列表，`all_resource_id=false` 时必填 |
-| `all_resource_id` | 否 | `false` | 设为 `true` 自动获取该产品下所有资源，此时 `resource_ids` 可不填 |
-| `metrics` | 条件必填 | — | 指标名称列表，`all_metrics=false` 时必填 |
-| `all_metrics` | 否 | `false` | 设为 `true` 自动导出该产品所有支持指标，此时 `metrics` 可不填 |
-| `related_resources` | 否 | — | 关联资源产品标识列表，如 `["ulbvserver", "eip"]`。配了会把源资源关联到的这些资源一并采集，并注入 `source_resource_id` / `source_resource_name` 标签；详见 [关联资源采集](#关联资源采集) |
-| `label_aliases` | 否 | — | label 别名映射，`{ 源 label 名 = 输出 label 名 }`。源名大小写敏感，须与上游 `TagMap` 的 key 或内置 label 名完全一致；详见 [label 别名](#label-别名) |
-
-### 关联资源采集
-
-在源产品的 `[[scrape]]` 里加如下配置：
+在源 `[[scrape]]` 中配置：
 
 ```toml
 related_resources = ["ulbvserver", "eip"]
 ```
 
-关联资源的序列会带上 `source_resource_id` / `source_resource_name`（源资源 ID 与名字），两者都可用 `label_aliases` 改名。不配 `related_resources` 时行为不变，其余细节见随包 `config.toml` 注释。
+关联资源会采集对应产品的全部指标，并输出 `source_resource_id` 和 `source_resource_name` label。
 
 ### label 别名
 
@@ -156,69 +93,61 @@ related_resources = ["ulbvserver", "eip"]
 label_aliases = { "ucs:general.ParentResourceID" = "parent_resource_id" }
 ```
 
-源名大小写敏感，须与上游 `TagMap` 的 key、内置 label 名或 `source_resource_id` / `source_resource_name` 一致；目标名不能是内置 label 或 `source_resource_id` / `source_resource_name`，也不能以 `__` 开头。⚠️ 别照抄 `/metrics` 上的名字（`.` 会被转义成 `_`），写错会静默失效，启动约 30 秒后日志有 WARN 提示。
+源名称大小写敏感。不要直接使用 `/metrics` 中经过转义的 label 名；源名称写错时别名不会生效，日志会输出 WARN。
 
-## 3. 启动
+## 4. 启动
 
 ```bash
-# 直接启动
+# 使用默认配置
+./cloudwatch-exporter
+
+# 指定配置文件
 ./cloudwatch-exporter -c config.toml
 
-# 指定端口
+# 覆盖监听端口
 ./cloudwatch-exporter -c config.toml -p 9106
 
-# 通过环境变量传入凭证并启动
+# 通过环境变量传入凭证
 PUBLIC_KEY=your_public_key PRIVATE_KEY=your_private_key \
   ./cloudwatch-exporter -c config.toml
 ```
 
-启动参数：
-
 | 参数 | 默认 | 说明 |
-|------|------|------|
+| --- | --- | --- |
 | `-c` | `config.toml` | 配置文件路径 |
-| `-p` | 配置文件中的值 | 监听端口，覆盖配置文件 |
+| `-p` | 配置文件中的端口 | 覆盖监听端口 |
 
-启动日志示例（凭证已自动遮蔽）：
-
-```
-[INFO] config loaded: endpoint=https://api.ucloud.cn, scrape_items=1, credential=PublicKey=4Dx6***, PrivateKey=***
-[INFO] poller started with 1 scrape items
-[INFO] cloudwatch collector registered
-[INFO] server listening on :9105/metrics (metrics) and :9105/self/metrics (self-monitoring)
-```
-
-## 4. 验证
-
-访问 metrics 端点，查看暴露的指标：
+## 5. 验证
 
 ```bash
+curl http://localhost:9105/health
 curl http://localhost:9105/metrics
+curl http://localhost:9105/self/metrics
 ```
 
-输出示例：
+`/health` 返回 `OK` 表示进程正常。`/metrics` 返回业务指标，`/self/metrics` 返回进程和 Go runtime 指标。
 
-```
-# HELP uhost_cpu_used Cloud cloud metric
-# TYPE uhost_cpu_used gauge
-uhost_cpu_used{product_key="uhost",resource_id="uhost-xxx",resource_name="test-host",region="cn-bj2",project_id="org-xxxxxx"} 45.5 1720857600000
-```
-
-指标名与配置中的 `metrics` 名称一致，标签默认包含 `product_key`、`resource_id`、`resource_name`、`resource_remark`、`region`、`project_id`，以及上游 `TagMap` 动态标签。上游 `TagMap` 的 key 原样透传，需要改名或归一化时用 [label 别名](#label-别名)。
-
-配了 `related_resources` 时，关联资源的序列会额外带 `source_resource_id` 和 `source_resource_name`：
-
-```
-eip_inbw2{product_key="eip",project_id="org-xxxxxx",region="cn-bj2",resource_id="eip-xxx",resource_name="EIP",source_resource_id="ulb-xxx",source_resource_name="生产环境负载均衡"} 347 1720857600000
-```
-
-## 5. Prometheus 接入
-
-在 Prometheus 配置文件中添加抓取目标（`job_name` 根据实际场景自定义）：
+## 6. Prometheus 接入
 
 ```yaml
 scrape_configs:
-  - job_name: '<your-job-name>'
+  - job_name: cloudwatch-exporter
     static_configs:
-      - targets: ['<exporter-ip>:9105']
+      - targets: ["<exporter-ip>:9105"]
 ```
+
+## 7. 日志
+
+默认输出到标准输出。需要写入文件时配置：
+
+```toml
+[log]
+level       = "info"
+file        = "/var/log/cloudwatch-exporter.log"
+max_size    = 10
+max_backups = 7
+max_age     = 7
+compress    = false
+```
+
+日志文件大小单位为 MB。`max_size`、`max_backups`、`max_age` 和 `compress` 仅在 `file` 不为 `stdout` 时生效。
