@@ -32,3 +32,4 @@ go.work.sum
 pkg_build/
 build*
 
+.DS_Store
